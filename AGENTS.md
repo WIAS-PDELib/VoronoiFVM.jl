@@ -6,7 +6,7 @@ in a non-breaking way. Besides features to be added on demand, documentation nee
 
 # General rules
 - Keep maintaining a changelog following  [Keep a Changelog](https://keepachangelog.com/) with  ISO 8601 dates
-- Ignore what is the QUARRY file and the quarry subdirectory
+- Ignore what is the QUARRY file and the quarry subdirectory unless told otherwise
 - Please prefix commits with your model name in square brackets
 - Never make symlinks
 
