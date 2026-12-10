@@ -9,6 +9,9 @@
      `similar(::SystemState)`, and partition assignment for boundary-edge
      callback objects.
 
+### Added
+- 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
+
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that
      creation of some adjacencies could rearrange BFaceNodes. 
