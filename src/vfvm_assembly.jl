@@ -196,12 +196,12 @@ function assemble_edges(
 
                 @inline function ereaasm_jac(idofK, jdofK, idofL, jdofL, ispec, jspec)
                     _addnz(matrix, idofK, jdofK, +jac_erea[ispec, jspec], edge.fac, part)
-                    _addnz(matrix, idofL, jdofK, -jac_erea[ispec, jspec], edge.fac, part)
+                    _addnz(matrix, idofL, jdofK, +jac_erea[ispec, jspec], edge.fac, part)
                     _addnz(
                         matrix,
                         idofK,
                         jdofL,
-                        -jac_erea[ispec, jspec + nspecies],
+                        +jac_erea[ispec, jspec + nspecies],
                         edge.fac, part
                     )
                     _addnz(

@@ -17,13 +17,14 @@ their own section and are not all equally urgent.
 
 ## P1 — Numerical correctness and robustness
 
-- [ ] **C01 — Correct the edge-reaction Jacobian signs.** **Reproduced.**
+- [x] **C01 — Correct the edge-reaction Jacobian signs.** **Reproduced.**
   `src/vfvm_assembly.jl:191–213`: the residual adds the edge reaction with the
   same sign at both endpoints, but two Jacobian blocks have negative signs.
   On one unit-length edge, `f[1] = u[1,1] + 2u[1,2]` gives the assembled matrix
   `[1 -2; -1 2]`, whereas finite differences give `[1 2; 1 2]`.
   Correct the blocks and test nonsymmetric endpoint/species couplings under both
   assembly strategies.
+  Fixed 2026-12-10; regression test: `test/test_todolist.jl`, `test_c01`.
 
 - [ ] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
   **Reproduced.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`

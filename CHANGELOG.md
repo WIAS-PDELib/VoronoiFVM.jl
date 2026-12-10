@@ -12,6 +12,9 @@
 ### Added
 - 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
 
+### Fixed
+- 2026-12-10: Corrected edge-reaction Jacobian signs (C01).
+
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that
      creation of some adjacencies could rearrange BFaceNodes. 
