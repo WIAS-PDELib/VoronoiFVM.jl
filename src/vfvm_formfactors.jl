@@ -372,7 +372,7 @@ end
 # TODO: this should be generalized for more quadrules
 #
 """
-$(SIGNATURES)
+    integrate(::Type{<:Cartesian2D}, coordl, coordr, hnormal, velofunc; kwargs...)
 
 Evaluate the velocity contribution of one Voronoi interface by Simpson's rule.
 
@@ -396,7 +396,7 @@ function integrate(::Type{<:Cartesian2D}, coordl, coordr, hnormal, velofunc; kwa
 end
 
 """
-$(SIGNATURES)
+    integrate(::Type{<:Cylindrical2D}, coordl, coordr, hnormal, velofunc; kwargs...)
 
 Cylindrically symmetric counterpart of
 `integrate(::Type{<:Cartesian2D}, coordl, coordr, hnormal, velofunc)`.

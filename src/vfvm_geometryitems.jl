@@ -1,26 +1,26 @@
 """
-time(edge_or_node)
+    time(edge_or_node)
 
 Return actual simulation time stored in node or edge
 """
 time(item::AbstractGeometryItem) = item.time
 
 """
-embedparam(edge_or_node)
+    embedparam(edge_or_node)
 
 Return embedding parameter stored in node or edge
 """
 embedparam(item::AbstractGeometryItem) = item.embedparam
 
 """
-region(edge_or_node)
+    region(edge_or_node)
 
 Return region number node or edge is belonging to
 """
 region(item::AbstractGeometryItem) = item.region
 
 """
-partition(edge_or_node)
+    partition(edge_or_node)
 
 Return partition number node or edge is belonging to
 """
@@ -67,7 +67,7 @@ Base.size(p::DParameters) = (length(p.val) - p.offset, 1)
 Base.getindex(p::DParameters, i) = @inbounds p.val[p.offset + i]
 
 """
-parameters(edge_or_node)
+    parameters(edge_or_node)
 
 Return a non-allocating view of the parameters appended to a callback work
 vector.
@@ -627,7 +627,7 @@ end
 @inline rhs(edge::Edge{Tc, Ti}, f::AbstractVector{Tv}) where {Tv, Tc, Ti} = EdgeRHS{Tv, Tc, Ti}(f, edge.nspec, edge)
 
 """
-hasoutflownode(edge)
+    hasoutflownode(edge)
 
 Check if one node of the edge is situated on a boundary region listed in `outflowboundaries`, see
   [`struct Physics`].
@@ -635,21 +635,21 @@ Check if one node of the edge is situated on a boundary region listed in `outflo
 hasoutflownode(edge) = isoutflownode(edge, 1) || isoutflownode(edge, 2)
 
 """
-isoutflownode(edge,inode)
+    isoutflownode(edge, inode)
 
 Check if inode (1 or 2) is an outflow node.
 """
 isoutflownode(edge, inode) = length(nzrange(edge.outflownoderegions, edge.node[inode])) > 0
 
 """
-isoutflownode(edge,inode,irefgion)
+    isoutflownode(edge, inode, iregion)
 
 Check if inode (1 or 2) is an outflow node on boundary region `iregion`.
 """
 isoutflownode(edge, inode, iregion) = edge.outflownoderegions[iregion, edge.node[inode]]
 
 """
-outflownode(edge)
+    outflownode(edge)
 
 Return the cached local outflow endpoint (1 or 2), or 0 if it has not been
 set. This accessor does not recompute the outflow test; use
@@ -658,7 +658,7 @@ set. This accessor does not recompute the outflow test; use
 outflownode(edge) = edge.outflownode
 
 """
-outflownode!(edge)
+    outflownode!(edge)
 
 Cache which local edge endpoint is an outflow node.
 
@@ -841,7 +841,7 @@ function meas(edge::AbstractEdge)
 end
 
 """
-edgelength(edge)
+    edgelength(edge)
 
 Return the Euclidean distance between the edge endpoints. This is an alias
 for [`meas`](@ref).
@@ -849,7 +849,7 @@ for [`meas`](@ref).
 edgelength(edge::AbstractEdge) = meas(edge)
 
 """
-project(edge, vector)
+    project(edge, vector)
 
 Return the dot product of `vector` with the oriented edge vector
 `x[:,edge.node[2]] - x[:,edge.node[1]]`.

@@ -160,7 +160,7 @@ end
 ############################################################################
 
 """
-    integrate(system,T, U::AbstractTransientSolution; rate=true, params, data)
+    integrate(system, T, U::AbstractTransientSolution; rate=true, params, data)
 
 Calculate test function integrals for the transient solution  
 ``∫_Γ T \\vec j(u^n) ⋅ \\vec n dω ≈ I_{flux}(j,T,u^n) + I_{func}(r,T,u^n) +\\frac{I_{func}(s,T,u^n)-I_{func}(s,T,u^{n-1})}{t^n-t^{n-1}} - I_{src}(f,T)``

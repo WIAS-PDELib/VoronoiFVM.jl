@@ -22,7 +22,7 @@ end
 
 
 """
-    $(TYPEDSIGNATURES)
+    DenseSolutionArray(u::Matrix)
 
 Wrap an existing `nspec × nnodes` matrix without copying it and set
 `history=nothing`.
@@ -37,7 +37,7 @@ Wrap a dense solution matrix without copying it.
 solutionarray(u::Matrix{T}) where {T} = DenseSolutionArray{T, 2}(u, nothing)
 
 """
-    $(TYPEDSIGNATURES)
+    DenseSolutionArray{T, 2}(nspec, nnodes)
 
 Allocate an `nspec × nnodes` dense solution array with undefined values and
 `history=nothing`.
@@ -45,10 +45,11 @@ Allocate an `nspec × nnodes` dense solution array with undefined values and
 DenseSolutionArray{T, 2}(nspec::Int, nnodes::Int) where {T} = DenseSolutionArray{T, 2}(Matrix{T}(nspec, nnodes), nothing)
 
 """
-    $(TYPEDSIGNATURES)
+    DenseSolutionArray{T, 2}(undef, nspec, nnodes)
 
-Allocate an `nspec × nnodes` dense solution array with undefined values and
-`history=nothing`.
+Allocate an `nspec × nnodes` dense solution array, leaving its values
+undefined, and set `history=nothing`. This spelling mirrors
+`Array{T}(undef, ...)`; the plain two-argument constructor does the same.
 """
 DenseSolutionArray{T, 2}(::UndefInitializer, nspec::Int, nnodes::Int) where {T} = DenseSolutionArray{T, 2}(Matrix{T}(undef, nspec, nnodes), nothing)
 

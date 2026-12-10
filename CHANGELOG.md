@@ -8,6 +8,11 @@
      `checkdocs = :all` check again.
    - Fixed bibliography data: bare DOI in `CITATIONS.bib`, and dropped the
      now redundant copy of the `DocumenterCitations` stylesheet.
+   - Made docstring signature lines real code blocks: indented the ones
+     written at the left margin and replaced `$(SIGNATURES)` expansions that
+     came out empty or malformed (form factor `integrate` methods, allocating
+     `DenseSolutionArray` constructors, `map` on a `System`). This clears the
+     `DocumenterCodeBlocks` warnings of the documentation build.
    - Fixed several inconsistencies uncovered while documenting: keyword
      forwarding in `plothistory(sys,tsol)`, time-indexed SciML reshaping,
      honoring of the `SystemState` `matrixtype` keyword, boundary-edge

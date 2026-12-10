@@ -308,7 +308,7 @@ function physics!(system, physics)
 end
 
 """
-   physics!(system; kwargs...)
+    physics!(system; kwargs...)
 
 Build a [`Physics`](@ref) record from keyword arguments and install it in the
 system.
@@ -1261,7 +1261,7 @@ function unknowns(Tu::Type, system::DenseSystem; inival = zero(Tu), inifunc = no
 end
 
 """
-$(SIGNATURES)
+    map(inifunc, system)
 
 Create a solution array initialized by the node callback `inifunc`.
 
@@ -1273,7 +1273,7 @@ function Base.map(inifunc::TF, sys::System) where {TF <: Function}
 end
 
 """
-$(SIGNATURES)
+    map(inival, system)
 
 Create a solution array filled with the constant value `inival`.
 """
