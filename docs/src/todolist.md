@@ -26,13 +26,14 @@ their own section and are not all equally urgent.
   assembly strategies.
   Fixed 2026-12-10; regression test: `test/test_todolist.jl`, `test_c01`.
 
-- [ ] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
+- [x] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
   **Reproduced.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`
   copies into the entire unknown-plus-parameter buffer, unlike the bulk path.
   Two species plus one parameter throw `DimensionMismatch`; one species silently
   broadcasts its old value over the parameter. With `bstorage = p*u`, `U=UOld=1`,
   `p=2`, and `tstep=1`, the storage residual is `[1 1]` instead of zero.
   Copy only `UKOld[1:nspecies]` and test both layouts.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c02`.
 
 - [ ] **C03 — Make parameter derivatives agree with the assembled residual.**
   **Reproduced / inspection.** `src/vfvm_assembly.jl:108–111,280–287,413–415`:

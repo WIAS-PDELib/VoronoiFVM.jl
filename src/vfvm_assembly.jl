@@ -390,7 +390,7 @@ function assemble_bnodes(
                 res_bstor = res(bstor_evaluator)
                 jac_bstor = jac(bstor_evaluator)
 
-                @views UKOld .= UOld[:, bnode.index]
+                @views UKOld[1:nspecies] .= UOld[:, bnode.index]
                 evaluate!(oldbstor_evaluator, UKOld)
                 oldbstor = res(oldbstor_evaluator)
 
