@@ -7,8 +7,19 @@ is_precompiling() = ccall(:jl_generating_output, Cint, ()) == 1
 """
 $(SIGNATURES)
 
-Solve time step problem. This is the core routine
-for implicit Euler and stationary solve.
+Solve one stationary, implicit-Euler, or parameter-embedding step.
+
+The work arrays in `state` are mutated. `solution` is the output array and
+`oldsol` serves both as the initial iterate and, for transient assembly, as
+the old time-level solution; the initial contents of `solution` are therefore
+overwritten. On return, `solution` contains the accepted iterate and its
+`history` field holds the resulting [`NewtonSolverHistory`](@ref).
+
+`time` is the physical time, `tstep` the implicit-Euler step (`Inf` for
+stationary assembly), `embedparam` the embedding parameter, `params` the
+callback parameter vector, and `istep_factorize` the factorization-reuse
+counter. Throw [`ConvergenceError`](@ref) if the nonlinear iteration does not
+converge.
 """
 function solve_step!(
         state,
@@ -96,6 +107,9 @@ function solve_step!(
             end
 
 
+            # The matrix and right-hand side change at every Newton iteration.
+            # reuse_precs controls only whether the existing factorization or
+            # preconditioner may be reused for the linear solve.
             reuse_precs = (!control.factorize_every_newtonstep && niter > 1) || (istep_factorize % control.factorize_every_timestep != 0)
 
             if !control.updatecontrol
@@ -125,6 +139,9 @@ function solve_step!(
             if control.updatecontrol
                 norm = control.unorm(update)
             end
+            # Freeze the relative tolerance against the first convergence
+            # measure. dnorm is the relative change of the solution one-norm
+            # and nround counts consecutive iterations at roundoff level.
             if tolx == 0.0
                 tolx = norm * control.reltol
             end
@@ -221,6 +238,17 @@ function solve_step!(
     return solution
 end
 
+"""
+$(SIGNATURES)
+
+In-place residual and Jacobian evaluation for an existing `SystemState`.
+
+Assemble `state.residual` and `state.matrix` at `u`, using `u` also as the old
+time-level solution. If `init_dirichlet=true`, first adjust `u` so the
+Dirichlet boundary conditions of the system are satisfied. `params`, `t`,
+`tstep`, and `embed` are passed to the assembly. Return
+`flush!(state.matrix)`.
+"""
 function evaluate_residual_and_jacobian!(state, u; params = Float64[], t = 0.0, tstep = Inf, embed = 0.0, init_dirichlet = false)
     if init_dirichlet
         _initialize_dirichlet!(u, state.system, state.data)
@@ -245,13 +273,17 @@ end
 
 """
     evaluate_residual_and_jacobian(system,u;
-                                   t=0.0, tstep=Inf, embed=0.0, init_dirichlet=false)
+                                   params=Float64[], t=0.0, tstep=Inf,
+                                   embed=0.0, init_dirichlet=false)
 
-Evaluate residual and jacobian at solution value u.
-Returns a solution vector containing a copy of  residual, and an ExendableSparseMatrix
-containing a copy of the linearization at u. The flag `init_dirichlet` controls whether
-u should be adjusted to satisfy the Dirichlet boundary conditions specified by the system.
+Evaluate the residual and Jacobian at the solution value `u` and return
+copies as `(residual, matrix)`.
 
+The residual is a solution-shaped array and the matrix is an
+`ExtendableSparseMatrix`. Keyword arguments are forwarded to
+[`evaluate_residual_and_jacobian!`](@ref); in particular,
+`init_dirichlet=true` adjusts `u` to satisfy the system's Dirichlet boundary
+conditions before evaluation.
 """
 function evaluate_residual_and_jacobian(sys, u; kwargs...)
     state = SystemState(sys)
@@ -261,8 +293,21 @@ end
 
 
 """
-        solve_transient(inival, system, times; kwargs...)
-Solve transient or embedding problem.
+$(SIGNATURES)
+
+Drive an implicit-Euler transient solve or a parameter-embedding solve.
+
+If `transient=true`, `lambdas` contains the target times. If
+`transient=false`, it contains target embedding-parameter values and `time`
+is the fixed physical time. `inival` is copied for the initial state; each
+accepted step is solved with [`solve_step!`](@ref). Return a
+[`TransientSolution`](@ref).
+
+The step-size controller retries failed or rejected steps, records history
+when `control.log=true`, and may return a partial solution if the minimum
+step size is reached. `params` is forwarded to the physics callbacks. The
+behavior of `store_all`, `force_first_step`, and the step-size controls is
+described by [`SolverControl`](@ref).
 """
 function solve_transient!(
         state,
@@ -304,11 +349,15 @@ function solve_transient!(
     istep_factorize = 0
     t0 = 0.0
     if transient
+        # Transient mode only installs and stores the initial state. The
+        # first step is handled by the common evolution loop below.
         # Initialize transient solution struct
         tsol = TransientSolution(Float64(lambdas[1]), copy(solution); in_memory = control.in_memory)
         # Initialize Dirichlet boundary values
         _initialize_dirichlet!(solution, state.system, state.data; time, λ = Float64(lambdas[1]), params)
     else
+        # Embedding mode first performs and records a stationary solve at
+        # lambdas[1]. Its history can therefore contain one extra entry.
         # If not transient, solve for first embedding lambdas[1]
         _initialize_dirichlet!(solution, state.system, state.data; time, λ = Float64(lambdas[1]), params)
         control.pre(solution, Float64(lambdas[1]))
@@ -386,7 +435,7 @@ function solve_transient!(
                         _tstep,
                         _embedparam,
                         params,
-                        istep
+                        istep_factorize
                     )
                 catch err
                     errmsg = "Solver problem at $(λstr)=$(λ |> rd), Δ$(λstr)=$(Δλ |> rd):\n$(err) \nRetrying with smaller step size."
@@ -543,10 +592,10 @@ end
 
 Built-in solution method for [`VoronoiFVM.System`](@ref).  
 
-Solves finite volume system the satate is belonging to.
-Mutates the state and returns the solution.
+Solve the finite-volume system associated with `state`, mutating the state
+and returning the solution.
 
-For the keyword argumentsm see [`VoronoiFVM.solve`](@ref).
+For the keyword arguments see [`VoronoiFVM.solve`](@ref).
 """
 function CommonSolve.solve!(
         state::SystemState;
@@ -624,7 +673,8 @@ Built-in solution method for [`VoronoiFVM.System`](@ref).
 Keyword arguments:
 - General for all solvers 
    - `inival` (default: 0) : Array created via [`unknowns`](@ref) or  number giving the initial value.
-   - `control` (default: nothing): Pass instance of [`SolverControl`](@ref)
+   - `control` (default: `SolverControl()`): Pass an instance of
+    [`SolverControl`](@ref)
    -  All elements of [`SolverControl`](@ref) can be used as kwargs. Eventually overwrites values given via `control`
    - `params`: Parameters (Parameter handling is experimental and may change)
     

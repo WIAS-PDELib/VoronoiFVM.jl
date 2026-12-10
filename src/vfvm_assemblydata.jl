@@ -1,28 +1,40 @@
 """
     $(TYPEDEF)
 
-Assembly of residual and Jacobian comes in two flavors, cellwise and edgewise assembly loops, see [`VoronoiFVM.System(grid;kwargs...)`](@ref).
-The necessary data for assembly are held in structs which are subtypes of `AbstractAssemblyData`.
+Abstract supertype for the precomputed geometry and topology data used during
+assembly.
+
+Assembly comes in two flavors: cellwise loops iterate over cells and their
+local stencils, while edgewise loops iterate over global nodes and edges.
+Concrete subtypes store the form factors and partition ranges for these
+loops. See also [`VoronoiFVM.System(grid;kwargs...)`](@ref).
 """
 abstract type AbstractAssemblyData{Tv, Ti} end
 
 """
     $(TYPEDEF)
-Data for cellwise assembly.
 
+Assembly data for cellwise loops.
+
+`nodefactors[inode,icell]` is the node form factor of local node `inode` in
+cell `icell`; `edgefactors[iedge,icell]` is the corresponding edge form
+factor. Thus the first dimension indexes the local stencil and the second
+indexes cells. The same layout is used for boundary faces in the boundary
+assembly data.
+
+`pcolor_partitions` delimits the partition ranges of each color.
+`partition_cells` delimits the contiguous cell range of each partition.
 
 $(TYPEDFIELDS)
 """
 struct CellwiseAssemblyData{Tv, Ti} <: AbstractAssemblyData{Tv, Ti}
     """
-        Precomputed geometry factors for cell nodes.
-        This is a `ncells x nnodes_per_cell` full matrix.
+        Node form factors, indexed by local node and cell.
     """
     nodefactors::Array{Tv, 2}
 
     """
-        Precomputed geometry factors for cell edges
-        This is a `ncells x nedge_per_cell` full matrix.
+        Edge form factors, indexed by local edge and cell.
     """
     edgefactors::Array{Tv, 2}
 
@@ -33,19 +45,26 @@ end
 """
     $(TYPEDEF)
 
+Assembly data for edgewise loops.
+
+`nodefactors[ireg,inode]` and `edgefactors[ireg,iedge]` store the form
+factors for node `inode` and edge `iedge` in cell region `ireg`. The matrices
+have size `(nregions, nnodes)` and `(nregions, nedges)`, respectively.
+
+`pcolor_partitions` delimits the partition ranges of each color.
+`partition_nodes` and `partition_edges` delimit the contiguous node and edge
+ranges of each partition.
 
 $(TYPEDFIELDS)
 """
 struct EdgewiseAssemblyData{Tv, Ti} <: AbstractAssemblyData{Tv, Ti}
     """
-        Precomputed geometry factors for  nodes.
-        This is a `nnodes x nregions` sparse matrix.
+        Node form factors, indexed by region and global node.
     """
     nodefactors::SparseMatrixCSC{Tv, Ti}
 
     """
-    Precomputed geometry factors for  edges
-        This is a `nedges x nregions` sparse matrix.
+        Edge form factors, indexed by region and global edge.
     """
     edgefactors::SparseMatrixCSC{Tv, Ti}
 
@@ -66,29 +85,43 @@ ExtendableGrids.num_partitions(a::EdgewiseAssemblyData) = a.pcolor_partitions[en
 
 """
     nodebatch(assemblydata)
+    nodebatch(assemblydata, ipart)
 
-Outer range for node assembly loop. 
+Return the outer iteration range for node assembly.
+
+The one-argument form covers all nodes/cells. The two-argument form covers
+the nodes (edgewise) or cells (cellwise) belonging to partition `ipart`.
 """
 function nodebatch end
 
 """
     noderange(assemblydata, i)
 
-Inner range for node assembly loop. 
+Return the inner iteration range for node assembly.
+
+For cellwise data this is the range of local nodes in cell `i`. For edgewise
+data it is the range of sparse-column entries for global node `i`.
 """
 function noderange end
 
 """
-    nodebatch(assemblydata)
+    edgebatch(assemblydata)
+    edgebatch(assemblydata, ipart)
 
-Outer range for edge assembly loop. 
+Return the outer iteration range for edge assembly.
+
+The one-argument form covers all edges/cells. The two-argument form covers
+the edges (edgewise) or cells (cellwise) belonging to partition `ipart`.
 """
 function edgebatch end
 
 """
     edgerange(assemblydata, i)
 
-Inner range for edge assembly loop. 
+Return the inner iteration range for edge assembly.
+
+For cellwise data this is the range of local edges in cell `i`. For edgewise
+data it is the range of sparse-column entries for global edge `i`.
 """
 function edgerange end
 
@@ -121,7 +154,10 @@ edgerange(asmdata::CellwiseAssemblyData{Tv, Ti}, icell) where {Tv, Ti} = 1:size(
 """
     $(SIGNATURES)
 
-Fill node with the help of assemblydata.
+Fill a `Node` from cellwise assembly data.
+
+`inode` is the local node number and `icell` the cell number. The method sets
+the global node index, cell region, form factor, and cell index.
 """
 function _fill!(
         node::Node,
@@ -138,7 +174,11 @@ end
 """
     $(SIGNATURES)
 
-Fill boundary node with the help of assemblydata.
+Fill a `BNode` from cellwise boundary assembly data.
+
+`ibnode` is the local boundary-face node number and `ibface` the boundary-face
+number. In addition to the boundary region and form factor, the adjacent bulk
+cell regions are recorded.
 """
 function _fill!(
         node::BNode,
@@ -150,6 +190,9 @@ function _fill!(
     node.ibnode = ibnode
     node.region = node.bfaceregions[ibface]
     node.index = node.bfacenodes[ibnode, ibface]
+    # A boundary face has at most two adjacent cell regions. Clear
+    # both slots first so an absent neighbor remains zero; discontinuous
+    # quantity accessors use slot 1 by default.
     node.cellregions[1] = 0
     node.cellregions[2] = 0
     for i in 1:num_targets(node.bfacecells, ibface)
@@ -162,7 +205,11 @@ end
 """
     $(SIGNATURES)
 
-Fill edge with the help of assemblydata.
+Fill an `Edge` from cellwise assembly data.
+
+`iedge` is the local edge number and `icell` the cell number. The orientation
+is taken from the global edge description whenever the grid provides cell
+edges, so the same physical edge is seen consistently from adjacent cells.
 """
 function _fill!(
         edge::Edge,
@@ -191,7 +238,10 @@ end
 """
     $(SIGNATURES)
 
-Fill boundary edge with the help of assemblydata.
+Fill a `BEdge` from cellwise boundary assembly data.
+
+`ibedge` is the local boundary-face edge number and `ibface` the
+boundary-face number.
 """
 function _fill!(
         bedge::BEdge,
@@ -210,7 +260,11 @@ end
 """
     $(SIGNATURES)
 
-Fill node with the help of assemblydata.
+Fill a `Node` from one entry of edgewise assembly data.
+
+`k` indexes the sparse-column entry for global node `inode`. Because the
+form-factor matrix is region-by-node, `rowval[k]` is the region and
+`nzval[k]` its form factor.
 """
 function _fill!(node::Node, asmdata::EdgewiseAssemblyData{Tv, Ti}, k, inode) where {Tv, Ti}
     node.index = inode
@@ -221,7 +275,10 @@ end
 """
     $(SIGNATURES)
 
-Fill edge with the help of assemblydata.
+Fill an `Edge` from one entry of edgewise assembly data.
+
+`k` indexes the sparse-column entry for global edge `iedge`. As for nodes,
+`rowval[k]` is the cell region and `nzval[k]` the edge form factor.
 """
 function _fill!(edge::Edge, asmdata::EdgewiseAssemblyData{Tv, Ti}, k, iedge) where {Tv, Ti}
     edge.index = iedge
@@ -251,6 +308,9 @@ Assemble residual and jacobian for node functions. Parameters:
     ) where {R, J, P}
     K = node.index
     ireg = node.region
+    # Bulk assembly can filter species by the current cell region. Boundary
+    # nodes have no single bulk region, so their loops below instead use
+    # node-based activity (isnodespecies).
     for idof in firstnodedof(system, K):lastnodedof(system, K)
         ispec = getspecies(system, idof)
         if isregionspecies(system, ispec, ireg) # it is not enough to know if the species are defined...
@@ -345,7 +405,8 @@ Assemble residual and jacobian for edge (flux) functions. Parameters:
 - `edge`: edge
 - `asm_res(idofK,idofL,ispec)`: e.g. assemble local ispec to global degrees of freedom in unknowns
 - `asm_jac(idofK,jdofK,idofL,jdofL,ispec,jspec)`: e.g.  assemble entry `ispec,jspec` of local jacobian into entry four entries defined by `idofK` and `idofL` of global matrix
-- `asm_param(icellK,icellL,ispec,iparam)` shall assemble parameter derivatives
+- `asm_param(K,L,ispec,iparam)` shall assemble parameter derivatives, where
+  `K` and `L` are the global node indices of the edge endpoints.
 """
 @inline function assemble_res_jac(
         edge::Edge,
@@ -456,7 +517,7 @@ See [`assemble_res_jac`](@ref) for more explanations.
     for idofK in firstnodedof(system, K):lastnodedof(system, K)
         ispec = getspecies(system, idofK)
         if isnodespecies(system, ispec, K)
-            idofL = dof(F, ispec, L)
+            idofL = getnodedof(system, ispec, L)
             if idofL > 0
                 asm_res(idofK, idofL, ispec)
             end

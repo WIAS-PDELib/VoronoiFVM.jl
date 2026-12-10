@@ -1,49 +1,55 @@
 """
 $(TYPEDEF)
 
-Exception thrown if Newton's method convergence fails.
+Exception thrown when Newton's method cannot satisfy the convergence criterion.
+
+This usually means that the initial value is too far from the solution, a
+time step is too large, or one of the physics callbacks produces unsuitable
+values. Solver output and the Newton history can help distinguish these cases.
 """
 struct ConvergenceError <: Exception end
 
 """
 $(TYPEDEF)
 
-Exception thrown if error occurred during assembly (e.g. domain error)
+Exception thrown when an error occurs while evaluating the assembled residual.
+
+Typical causes are domain errors in user-provided flux, reaction, or boundary
+callbacks, or invalid parameter values.
 """
 struct AssemblyError <: Exception end
 
 """
 $(TYPEDEF)
 
-Exception thrown if error occurred during factorization.
+Exception thrown when factorization of the assembled Jacobian fails.
 """
 struct LinearSolverError <: Exception end
 
 """
 $(TYPEDEF)
 
-Exception thrown if embedding fails
+Exception carrying a diagnostic message for a failed parameter embedding step.
 """
 struct EmbeddingError <: Exception
     msg::String
 end
 
+# false: print solver messages with println; true: route them through Logging.
 log_output::Bool = false
 
 """
     print_output!()
 
-Write all subsequent output of the VoronoiFVM package to screen via println().
+Write subsequent VoronoiFVM messages with `println` and return `false`.
 
-This is the default.
+This is the default output mode. In Pluto notebooks, messages are directed to
+the terminal widget below the cell. Warnings are additionally sent through
+Julia's logging system so they are not lost in notebook output.
 
-If enabled in Pluto notebooks, the output is directed to the terminal  widget
-below a pluto cell. Warnings in addition are sent via logging in order to not
-miss them.
-
-This behavior can be changed via [`log_output!`](@ref).
-
-For fine-tuning  solver output, see the `verbose` flag in [`SolverControl`](@ref).
+Switch to logging-based output with [`log_output!`](@ref). The amount of solver
+output is controlled separately by the `verbose` field of
+[`SolverControl`](@ref).
 """
 print_output!() = global log_output = false
 
@@ -51,13 +57,13 @@ print_output!() = global log_output = false
 """
     log_output!()
 
-Write all subsequent output of the VoronoiFVM package to screen via Julia's 
-logging methods (using @info or @warn).
+Send subsequent VoronoiFVM messages through Julia's logging system, using
+`@info` for regular messages and `@warn` for warnings, and return `true`.
 
-
-This behavior can be changed via [`print_output!`](@ref).
-
-For fine-tuning  solver output, see the `verbose` flag in [`SolverControl`](@ref).
+This is useful for applications which configure log levels or log sinks.
+Switch back to `println`-based output with [`print_output!`](@ref). The amount
+of solver output is controlled separately by the `verbose` field of
+[`SolverControl`](@ref).
 """
 log_output!() = global log_output = true
 
@@ -65,8 +71,11 @@ log_output!() = global log_output = true
 """
     _warn(str)
 
-Warning output, either via @warn or via println.
-In Pluto notebooks, @warn is always used.
+Emit a warning through the output channel selected by [`log_output!`](@ref) or
+[`print_output!`](@ref).
+
+Even in `println` mode, warnings inside Pluto notebooks are additionally sent
+through `@warn`, where they remain visible to the notebook user.
 """
 function _warn(str)
     global log_output
@@ -84,7 +93,8 @@ end
 """
     _info(str)
 
-Info output, either via @info or via println.
+Emit an informational message through the output channel selected by
+[`log_output!`](@ref) or [`print_output!`](@ref).
 """
 function _info(str)
     global log_output
@@ -99,7 +109,12 @@ end
 
 """
       _warn(error, backtrace)
-Print error when catching exceptions
+
+Format a caught exception and emit it as a warning.
+
+The backtrace is accepted so call sites can pass it without additional
+branching. By default only the exception text is shown; increasing `nlines`
+enables a compact selection of stack frames for debugging.
 """
 function _warn(err, backtrace)
     io = IOBuffer()

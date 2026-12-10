@@ -1,46 +1,55 @@
 """
 $(TYPEDEF)
 
-Abstract type for transient solution
+Abstract supertype for time-dependent solutions.
+
+`A` is the storage type for the sequence of solution states and `B` the
+storage type for the corresponding times. Concrete types implement
+`AbstractDiffEqArray`-style indexing and may additionally provide
+interpolation through `sol(t)`.
 """
 abstract type AbstractTransientSolution{T, N, A, B} <: AbstractDiffEqArray{T, N, A} end
 
 """
 $(TYPEDEF)
 
-Transient solution structure
+A sequence of solution states together with their times and solver history.
+
+`u` stores the states, `t` their time (or embedding-parameter) values, and
+`history` the associated nonlinear/transient solver history. The states can be
+held in memory or, for supported dense arrays, in a JLD2-backed
+[`VectorOfDiskArrays`](@ref).
 
 ## Fields
 $(TYPEDFIELDS)
-    
 
 ## Interface
 
-Object of this type adhere to the `AbstractDiffEqArray`  interface.
-For indexing and interpolation, see [https://diffeq.sciml.ai/stable/basics/solution/](https://diffeq.sciml.ai/stable/basics/solution/).
+Objects of this type adhere to the `AbstractDiffEqArray` interface. For
+indexing and interpolation, see the
+[SciML solution interface](https://diffeq.sciml.ai/stable/basics/solution/).
 
-In particular, a TransientSolution `sol` can be accessed as follows:
-- `sol.u[i]` contains the solution for timestep `i`
-- `sol[ispec,:,i]` contains the solution for component `ispec` at timestep `i`
-- `sol(t)` returns a (linearly) interpolated solution value for `t`.
-- `sol.t[i]` is the corresponding time for timestep `i`
-- `sol[ispec,ix,i]` refers to solution of component `ispec` at node `ix` at moment `i`
-
-
+In particular, a `TransientSolution` `sol` can be accessed as follows:
+- `sol.u[i]` contains the solution state for stored step `i`;
+- `sol[ispec, :, i]` contains component `ispec` at step `i`;
+- `sol[ispec, ix, i]` contains component `ispec` at node `ix` and step `i`;
+- `sol(t)` returns a linearly interpolated state, or `nothing` outside the
+  stored interval; see `_interpolate`;
+- `sol.t[i]` is the time associated with step `i`.
 """
 mutable struct TransientSolution{T, N, A, B} <: AbstractTransientSolution{T, N, A, B}
     """
-    Vector of solutions
+    Stored solution states, in memory or JLD2-backed storage.
     """
     u::A
 
     """
-    Vector of times
+    Time or embedding-parameter values associated with the states.
     """
     t::B
 
     """
-    History
+    Solver history from the built-in or SciML solver.
     """
     history::Union{TransientSolverHistory, DiffEqHistory}
 end
@@ -55,11 +64,11 @@ TransientSolution(vec::AbstractVector, ts::AbstractVector) = TransientSolution(v
 @doc """
     append!(tsol::AbstractTransientSolution, t, sol)
 
-Append time step solution `sol` as solution at time `t` to tsol. 
-`sol` will be directly references in `tsol`. This method does not copy `sol`.
-If during a time steping process it is the same vector, a `copy` should appended.
+Append `sol` as the state at time `t`.
 
-Defined in VoronoiFVM.jl.
+`sol` is stored by reference and is not copied. If the same work array is
+reused by a time-stepping loop, append `copy(sol)` instead. For
+`AbstractSolutionArray` inputs, the underlying matrix `sol.u` is stored.
 """
 Base.append!
 
@@ -69,12 +78,27 @@ Base.append!(s::AbstractTransientSolution, t::Real, sol::AbstractSolutionArray) 
 
 (sol::AbstractTransientSolution)(t) = _interpolate(sol, t)
 
+"""
+$(SIGNATURES)
+
+Linearly interpolate a transient solution at time `t`.
+
+Return the first state when `t` is approximately the first stored time. For
+other times inside the interval, return a newly allocated state obtained by
+linear interpolation; when `t` coincides with a stored time level, its value
+equals the stored state. Return `nothing` outside the stored interval.
+
+The tolerance at the first time level prevents roundoff from turning
+`sol(sol.t[1])` into an out-of-range query.
+"""
 function _interpolate(sol, t)
     if isapprox(t, sol.t[1]; atol = 1.0e-10 * abs(sol.t[2] - sol.t[1]))
         return sol.u[1]
     end
     idx = searchsortedfirst(sol.t, t)
     if idx == 1 || idx > length(sol)
+        # Searchsortedfirst returning 1 means t < t[1]; returning length+1
+        # means t > t[end]. In both cases no interpolation stencil is available.
         return nothing
     end
     if t == sol.t[idx - 1]
@@ -88,6 +112,15 @@ function _interpolate(sol, t)
     end
 end
 
+"""
+$(TYPEDEF)
+
+Append-only vector-like storage for arrays written to a JLD2 file.
+
+Element `i` is stored as the dataset `string(i)`. With `keep_open=false`, the
+file is opened for each access; otherwise the open `JLD2.JLDFile` is reused.
+The object's finalizer closes an open file and deletes `fname`.
+"""
 mutable struct VectorOfDiskArrays{T} <: AbstractVector{T}
     fname::String
     file::Union{JLD2.JLDFile, Nothing}
@@ -132,17 +165,20 @@ _tempname() = Base.VERSION < v"1.4" ? tempname() : tempname(pwd()) * ".jld2"
 
 """
 ````
-VectorOfDiskArrays(firstobj:AbstractArray;
+VectorOfDiskArrays(firstobj;
                    keep_open=true,
-                   fname= fname=tempname(pwd())*".jld2")
+                   fname=tempname(pwd())*".jld2")
 ````
-Constructor of vector of arrays stored on disk (via JLD2).
 
-- `keep_open`: if true, disk file is not closed during the existence of the object
-- `fname`: file name for the disk file
+Create disk-backed vector storage containing `firstobj` as element 1.
 
+- `keep_open=true` keeps the JLD2 file open for the lifetime of the object;
+  `false` opens it only while reading or writing.
+- `fname` names the backing file.
 
-The disk file is automatically removed if the object is garbage collected.
+The file is closed and removed when the object is garbage-collected. The
+returned object is an append-only `AbstractVector` whose `push!` writes a new
+numbered JLD2 dataset.
 """
 function VectorOfDiskArrays(obj::AbstractArray{T}; keep_open = true, fname = _tempname()) where {T}
     file = jldopen(fname, "a+")
@@ -152,6 +188,8 @@ function VectorOfDiskArrays(obj::AbstractArray{T}; keep_open = true, fname = _te
         file = nothing
     end
     v = VectorOfDiskArrays{T}(fname, file, 1)
+    # The finalizer owns both resources: the optional open file handle and the
+    # temporary JLD2 file itself.
     finalizer(v -> (isnothing(v.file) ? nothing : close(v.file); rm(v.fname; force = true)), v)
     return v
 end
@@ -167,16 +205,22 @@ end
 
 """
 ````
-TransientSolution(t0,inival;
+TransientSolution(t0, inival;
                   in_memory=true,
                   keep_open=true,
-                  fname=tempname(pwd())*".jld2"
+                  fname=tempname(pwd())*".jld2")
 ````
-Constructor of transient solution with initial value and initial time.
 
-- `in_memory`: if true (default), data are kept in main memory, otherwise on disk (via JLD2)
-- `keep_open`: if true, disk file is not closed during the existence of the object
-- `fname`: file name for the disk file
+Construct a transient solution with initial state `inival` at time `t0`.
+
+- `in_memory=true` (default) keeps all states in memory.
+- `in_memory=false` uses JLD2-backed [`VectorOfDiskArrays`](@ref) for dense
+  arrays. Sparse solution arrays remain in memory because their storage model
+  is not supported by the disk-backed vector.
+- `keep_open` controls whether the backing file remains open; it is only
+  relevant for disk-backed storage.
+- `fname` names the backing file. The file is removed when the storage object
+  is garbage-collected.
 """
 function TransientSolution(
         t0::Number,

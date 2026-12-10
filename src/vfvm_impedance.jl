@@ -1,40 +1,41 @@
 """
 $(TYPEDEF)
 
-Abstract type for impedance system.
+Abstract supertype for frequency-domain impedance systems.
 """
 abstract type AbstractImpedanceSystem{Tv <: Number} end
 
 """
 $(TYPEDEF)
 
-Concrete type for impedance system.
+Frequency-domain system data for an impedance calculation.
 
 $(TYPEDFIELDS)
 """
 mutable struct ImpedanceSystem{Tv} <: AbstractImpedanceSystem{Tv}
     """
-    Nonzero pattern of time domain system matrix
+    Nonzero values of the time-domain Jacobian at `U0`; reused to reset
+    `matrix` for each frequency.
     """
     sysnzval::AbstractVector{Complex{Tv}}
 
     """
-    Derivative of storage term
+    Storage Jacobian `M`, contributing the term `iω*M`.
     """
     storderiv::AbstractMatrix{Tv}
 
     """
-    Complex matrix of impedance system
+    Reusable complex matrix holding `A + iω*M` during a solve.
     """
     matrix::AbstractMatrix{Complex{Tv}}
 
     """
-    Right hand side of impedance system
+    Complex right-hand side representing the unit excitation.
     """
     F::AbstractMatrix{Complex{Tv}}
 
     """
-    Stationary state
+    Stationary state at which the linearization was computed.
     """
     U0::AbstractMatrix{Tv}
 
@@ -44,7 +45,12 @@ end
 """
 $(SIGNATURES)
 
-Construct impedance system from time domain system `sys` and steady state solution `U0`
+Construct an impedance system by linearizing `system` at the steady state
+`U0`.
+
+`λ0` supplies the parameter value used during assembly when the system has
+parameters; otherwise it is ignored. The current implementation passes
+`params=[λ0]`, so it supports one parameter.
 """
 function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix; λ0 = 0.0) where {Tv, Tc, Ti}
     U0 = solutionarray(U0)
@@ -155,8 +161,12 @@ end
 """
 $(SIGNATURES)
 
-Construct impedance system from time domain system `sys` and steady state solution `U0`
-under the assumption of a periodic perturbation of species `excited_spec` at  boundary `excited_bc`.
+Construct an impedance system with a unit periodic excitation of species
+`excited_spec` on boundary region `excited_bc`.
+
+The steady-state linearization and storage derivative are the same as for
+`ImpedanceSystem(system,U0)`; this constructor additionally adds the
+boundary excitation to `F`.
 """
 function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix, excited_spec, excited_bc) where {Tv, Tc, Ti}
     impedance_system = ImpedanceSystem(system, U0)
@@ -196,25 +206,32 @@ end
 """
 $(SIGNATURES)
 
-Create a vector of unknowns of the impedance system
+Return a solution array initialized as a copy of the excitation
+right-hand side `F`. [`solve!`](@ref) overwrites its degree-of-freedom values
+with the harmonic solution.
 """
 unknowns(impedance_system::ImpedanceSystem{Tv}) where {Tv} = copy(impedance_system.F)
 
 """
 $(SIGNATURES)
 
-Solve the impedance system for given frequency `ω`.
+Solve the impedance system at angular frequency `ω` and store the harmonic
+solution in the degree-of-freedom values of `UZ`.
+
+The reused matrix is reset from `sysnzval`, then the frequency-dependent
+storage contribution `iω*storderiv` is added before an LU solve of
+`(A + iω*M) UZ = F`.
 """
 function CommonSolve.solve!(UZ::AbstractMatrix{Complex{Tv}}, impedance_system::ImpedanceSystem{Tv}, ω) where {Tv}
     iω = ω * 1im
     matrix = impedance_system.matrix
     storderiv = impedance_system.storderiv
-    # Reset the matrix nonzero values
+    # Reset the matrix nonzero values to the time-domain Jacobian and
+    # add the frequency-dependent storage contribution. This assumes that
+    # storderiv does not introduce entries outside the existing sparsity
+    # pattern.
     nzval = nonzeros(matrix)
     nzval .= impedance_system.sysnzval
-    # Add the ω dependent term to main diagonal.
-    # This makes the implicit assumption that storderiv does not
-    # introduce new matrix entries.
 
     rowval = storderiv.rowval
     colptr = storderiv.colptr
@@ -234,10 +251,15 @@ end
 """
 $(SIGNATURES)
 
-Calculate the derivative of the scalar measurement functional at steady state U0
+Compute the sparse Jacobian of a measurement functional at the steady state
+`U0`.
 
-Usually, this functional is  a test function integral.  Initially,
-we assume that its value depends on all unknowns of the system.
+`measurement_functional(out,U)` is an in-place function of all degrees of
+freedom and should write its scalar result to `out[1]`. The current
+implementation allocates `out` with the same length as `dofs(U0)`; sparse
+Jacobian detection is used and structural zeros are dropped from the result.
+
+Typical measurement functionals are test-function integrals.
 """
 function measurement_derivative(system::AbstractSystem, measurement_functional, U0)
     input = dofs(U0)
@@ -258,22 +280,20 @@ function measurement_derivative(system::AbstractSystem, measurement_functional, 
 end
 
 """
-````
-impedance(impedance_system,ω, U0 ,
-          excited_spec, excited_bc, excited_bcval,
-           dmeas_stdy,
-           dmeas_tran 
-           )
-    
-````
+    impedance(impedance_system, ω, U0, dmeas_stdy, dmeas_tran)
 
-Calculate impedance.
+Calculate the impedance at angular frequency `ω`.
 
--    ω:  frequency 
--    U0: steady state slution
--    dmeas_stdy: Derivative of steady state part of measurement functional
--    dmeas_tran  Derivative of transient part of the measurement functional
+`dmeas_stdy` and `dmeas_tran` are the measurement-functional derivatives for
+the stationary and transient contributions. The harmonic solution `UZ` is
+obtained from `impedance_system`, and the result is
 
+If
+`z = (dmeas_stdy*dofs(UZ))[1] + iω*(dmeas_tran*dofs(UZ))[1]`,
+the returned impedance is `1/z`.
+
+`U0` is currently unused and retained for API compatibility; the stationary
+state is already stored in `impedance_system`.
 """
 function impedance(
         impedance_system::ImpedanceSystem, # frequency domain system
@@ -300,11 +320,13 @@ end
 """
 $(SIGNATURES)
 
-Calculate reciprocal value of impedance.
--  excited_spec,excited_bc,excited_bcval are ignored.
+Deprecated. Return the reciprocal of [`impedance`](@ref).
+
+The excitation arguments `excited_spec`, `excited_bc`, and `excited_bcval`
+are ignored; the excitation is already encoded in `impedance_system`.
 
 !!! warning
-   This is deprecated: use [`impedance`](@ref).
+   Use [`impedance`](@ref), which returns the impedance itself.
 """
 function freqdomain_impedance(
         impedance_system::ImpedanceSystem, # frequency domain system

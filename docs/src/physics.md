@@ -8,6 +8,8 @@ VoronoiFVM.Physics(;kwargs...)
 Base.show(io::IO,physics::VoronoiFVM.AbstractPhysics)
 VoronoiFVM.AbstractData
 Base.show(::IO, ::MIME{Symbol("text/plain")}, ::VoronoiFVM.AbstractData)
+VoronoiFVM.nofunc
+VoronoiFVM.default_storage
 ```
 ## Handling boundary conditions
 Boundary conditions are handled in the  `bcondition` callback passed to the system constructor.

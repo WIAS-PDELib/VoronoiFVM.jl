@@ -116,7 +116,6 @@ function make(;
         repo = Documenter.Remotes.GitHub("WIAS-PDELib", "VoronoiFVM.jl"),
         format = Documenter.HTML(;
             size_threshold_ignore,
-            assets = String["assets/citations.css"],
             mathengine = MathJax3()
         ),
         pages

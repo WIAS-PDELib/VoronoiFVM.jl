@@ -64,7 +64,12 @@ global _check_allocs = true
 """
     check_allocs()
 
-Should allocations be checked ?
+Return the process-global flag controlling assembly-allocation warnings.
+
+The solver measures allocations regardless of this setting; the flag only
+controls whether a warning is emitted when the measured count exceeds the
+diagnostic threshold. It is used by the test suite to detect unexpected
+allocations in performance-critical in-place kernels.
 """
 function check_allocs()
     global _check_allocs
@@ -72,10 +77,15 @@ function check_allocs()
 end
 
 """
-    check_allocs!(bool)
+    check_allocs!(enabled)
 
-Control allocation checks. 
-To be used in CI due to https://github.com/JuliaLang/julia/issues/58634
+Enable (`true`) or disable (`false`) assembly-allocation warnings and return
+the new setting.
+
+This does not enable or disable the solver's allocation measurements
+themselves. The test suite disables the warnings on Julia versions affected
+by <https://github.com/JuliaLang/julia/issues/58634>, where allocation counts
+are not reliable.
 """
 function check_allocs!(v::Bool)
     global _check_allocs
@@ -86,17 +96,27 @@ end
 @public check_allocs, check_allocs!
 
 """
-   $(TYPEDEF)
+    $(TYPEDEF)
 
-Abstract type for geometry items (node,bnode,edge, bedge)
+Abstract supertype for finite-volume geometry items.
+
+Concrete subtypes represent nodes, boundary nodes, edges, and boundary edges.
+`Tc` is the numeric type used for geometric data and `Ti` the integer type
+used for indices. Geometry items give physics callbacks access to indices,
+regions, and form factors without exposing the assembly data structures.
 """
 abstract type AbstractGeometryItem{Tc <: Number, Ti <: Integer} end
 export AbstractGeometryItem
 
 """
-   $(TYPEDEF)
+    $(TYPEDEF)
 
-Abstract type for stationary solution. Subtype of `AbstractArray`.
+Abstract array-like supertype for stationary solution containers.
+
+Concrete implementations are [`DenseSolutionArray`](@ref) and
+[`SparseSolutionArray`](@ref). Entries are indexed as `a[ispec,inode]`, where
+`ispec` is the species number and `inode` the grid-node number.
+`solutionarray(a)` returns an existing solution array unchanged.
 """
 abstract type AbstractSolutionArray{T, N} <: AbstractArray{T, N} end
 Base.getindex(a::AbstractSolutionArray, i::Int, j::Int) = getindex(a.u, i, j)
@@ -134,7 +154,12 @@ export cartesian!, circular_symmetric!, spherical_symmetric!
 """
 $(TYPEDEF)
 
-Abstract type for finite volume system structure.
+Abstract supertype for finite-volume discretization data.
+
+The type parameters describe the numeric type of unknown values (`Tv`),
+coordinates (`Tc`), indices (`Ti`), and matrix entries (`Tm`). A concrete
+system combines a grid, physics callbacks, species information, assembly
+structures, and solver parameters.
 """
 abstract type AbstractSystem{Tv <: Number, Tc <: Number, Ti <: Integer, Tm <: Integer} end
 include("vfvm_geometryitems.jl")

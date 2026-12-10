@@ -2,8 +2,11 @@
     $(TYPEDEF)
 
 History information for one Newton solve of a nonlinear system.
-As an abstract vector it provides the history of the update norms.
-See [`summary`](@ref) and [`details`](@ref) for other ways to extract information.
+
+As an abstract vector, `h[i]` is the convergence measure recorded at
+iteration `i` (the Newton update or residual, depending on `updatecontrol`).
+Use [`summary`](@ref) and [`details`](@ref) for aggregate and per-iteration
+information.
 
 $(TYPEDFIELDS)
 """
@@ -29,7 +32,10 @@ Base.@kwdef mutable struct NewtonSolverHistory <: AbstractVector{Float64}
     """ Elapsed time for linear solver: solve phase """
     tlinsolve_solve::Float64 = 0.0
 
-    """ History of norms of ``||u_{i+1}-u_i||``"""
+    """
+    History of the Newton convergence measure (update norm or residual norm,
+    depending on `updatecontrol`).
+    """
     updatenorm = zeros(0)
 
     """ History of norms of ``|\\;||u_{i+1}||_1 - ||u_{i}||_1\\;|/ ||u_{i}||_1`` """
@@ -42,7 +48,10 @@ Base.size(h::NewtonSolverHistory) = size(h.updatenorm)
 """
     summary(h::NewtonSolverHistory)
 
-Return named tuple summarizing history.
+Return a named tuple with elapsed times, iteration count, final convergence
+measure and its ratio to the first measure, final roundoff measure,
+factorization count, and linear iteration count. `details(h)` returns the
+per-iteration records.
 """
 function Base.summary(h::NewtonSolverHistory)
     return (
@@ -61,7 +70,9 @@ end
 """
     details(h::NewtonSolverHistory)
 
-Return array of named tuples  with info on each iteration step
+Return one named tuple per Newton iteration with the convergence measure,
+the contraction relative to the previous iteration, and the roundoff
+measure.
 """
 function details(h::NewtonSolverHistory)
     a = []
@@ -82,22 +93,26 @@ end
 """
     $(TYPEDEF)
 
-History information for transient solution/parameter embedding
+History information for a transient solve or parameter embedding.
 
-As an abstract vector it provides the histories of each implicit Euler/embedding step.
-See [`summary`](@ref) and [`details`](@ref) for other ways to extract information.
+As an abstract vector, the object provides one [`NewtonSolverHistory`](@ref)
+per accepted time/embedding step (plus the initial stationary entry in
+embedding mode). `times` stores time values or embedding-parameter values,
+and `updates` stores the step-control measures.
 
+See [`summary`](@ref) and [`details`](@ref) for other ways to extract
+information.
 
 $(TYPEDFIELDS)
 """
 Base.@kwdef mutable struct TransientSolverHistory <: AbstractVector{NewtonSolverHistory}
-    """ Histories of each implicit Euler Newton iteration """
+    """ Newton histories, one for each accepted time/embedding step. """
     histories = Vector{NewtonSolverHistory}(undef, 0)
 
-    """ Time values """
+    """ Time or embedding-parameter values associated with the steps. """
     times = zeros(0)
 
-    """ Update norms used for step control"""
+    """ Step-control measures. """
     updates = zeros(0)
 end
 
@@ -108,7 +123,12 @@ Base.push!(h::TransientSolverHistory, hx) = push!(h.histories, hx)
 """
     summary(h::TransientSolverHistory)
 
-Return named tuple summarizing history.
+Return a named tuple with aggregate timing and iteration statistics.
+
+The first history entry is omitted from averages and maxima to exclude the
+warm-up solve; `steps` and [`details`](@ref) still include every stored entry.
+For embedding, the first entry can also be the separate initial stationary
+solve.
 """
 function Base.summary(hh::TransientSolverHistory)
     hx = view(hh, 2:length(hh))
@@ -130,7 +150,8 @@ end
 """
     details(h::TransientSolverHistory)
 
-Return array of details of each solver step
+Return one named tuple per stored step, containing its time (or embedding
+parameter), step-control measure, and Newton history summary/details.
 """
 function details(hh::TransientSolverHistory)
     a = []
@@ -150,15 +171,21 @@ end
 """
     $(TYPEDEF)
 
-History information for DiffEqHistory
+Counters for the SciML/differential-equation interface.
+
+`nd` counts actual shared residual/Jacobian assemblies, `njac` counts
+Jacobian requests, and `nf` counts right-hand-side requests.
+[`prepare_diffeq!`](@ref) initializes the counters. `details` and `summary`
+return them as `(nd=..., njac=..., nf=...)`.
+
 $(TYPEDFIELDS)
 """
 Base.@kwdef mutable struct DiffEqHistory
-    """ number of combined jacobi/rhs evaluations"""
+    """ Number of shared residual/Jacobian assemblies. """
     nd = 0
-    """ number of combined jacobi evaluations"""
+    """ Number of Jacobian requests. """
     njac = 0
-    """ number of rhs evaluations"""
+    """ Number of right-hand-side requests. """
     nf = 0
 end
 
@@ -168,8 +195,10 @@ Base.summary(h::DiffEqHistory) = details(h)
 """
     history(sol)
 
-Return solver history if `log` was set to true.
-See  see [`NewtonSolverHistory`](@ref), [`TransientSolverHistory`](@ref).
+Return the solver history stored in `sol`.
+
+The history is populated when the solve was run with `log=true`; see
+[`NewtonSolverHistory`](@ref) and [`TransientSolverHistory`](@ref).
 """
 history(sol) = sol.history
 

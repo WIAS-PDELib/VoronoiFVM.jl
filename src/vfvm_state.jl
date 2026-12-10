@@ -1,14 +1,20 @@
 """
 $(TYPEDEF)
 
-Structure holding state information for finite volume system.
+Structure holding the mutable work arrays and solver state for a finite
+volume system.
 
+The state bundles the current solution, residual, Newton update, Jacobian,
+parameter derivatives, linear-solver cache, and history. Reusing a state
+avoids reallocating these arrays between solves.
 
 Type parameters:
-- Tv: element type of solution vectors and matrix
-- TMatrix:  matrix type
-- TSolArray: type of solution vector: (Matrix or SparseMatrixCSC)
-- TData: type of user data
+- `Tv`: element type of the solution and matrix entries;
+- `Tp`: element type of the parameter vector;
+- `TMatrix`: matrix type used for the Jacobian;
+- `TGenericMatrix`: matrix type used for the generic operator;
+- `TSolArray`: solution-shaped array type (`Matrix` or sparse matrix);
+- `TData`: type of user data.
 
 Type fields:
 $(TYPEDFIELDS)
@@ -29,54 +35,52 @@ mutable struct SystemState{
     data::TData
 
     """
-    Solution vector
+    Current solution, shaped like the system's unknown array.
     """
     solution::TSolArray
 
     """
-    Jacobi matrix for nonlinear problem
+    Jacobian matrix for the nonlinear problem.
     """
     matrix::TMatrix
 
     """
-    Sparse matrix for generic operator handling
+    Sparse matrix holding the generic-operator Jacobian, or `nothing`.
     """
     generic_matrix::TGenericMatrix
 
     """
-    Parameter derivative (vector of solution arrays)
+    Parameter derivatives; one solution-shaped array per parameter.
     """
     dudp::Vector{TSolArray}
 
     """
-    Vector holding Newton update
+    Newton update, shaped like `solution`.
     """
     update::TSolArray
 
     """
-    Vector holding Newton residual
+    Nonlinear residual, shaped like `solution`.
     """
     residual::TSolArray
 
     """
-    Linear solver cache
+    Cached LinearSolve problem/factorization data.
     """
     linear_cache::Any
 
     """
-    Parameter vector
+    Current parameter values passed to physics callbacks.
     """
     params::Vector{Tp}
 
     """
-    Hash value of latest unknowns vector the assembly was called with
-    (used by differential equation interface)
+    Hash of the latest unknown vector for which assembly was performed.
     """
     uhash::UInt64
 
     """
-    History record for solution process
-    (used by differential equation interface)
+    History record for the SciML/differential-equation interface.
     """
     history::Union{DiffEqHistory, Nothing}
 
@@ -84,17 +88,22 @@ end
 
 
 """
-    SystemState(Tv, system; data=system.physics.data, matrixtype=system.matrixtype)
+    SystemState(Tv, system; data=system.physics.data,
+                params=zeros(system.num_parameters),
+                matrixtype=system.matrixtype)
 
-Create state information for finite volume system.
+Create the work state for a finite volume system.
 
-Arguments:
-- `Tv`: value type of unknowns, matrix
-- `system`: Finite volume system
+`Tv` is the value type of the unknowns and matrix entries, and `system` is
+the finite-volume system to solve.
 
 Keyword arguments:
-- `data`: User data. Default: `data(system)`
-- `matrixtype`. Default: `system.matrixtype`
+- `data`: user data passed to physics callbacks. Default:
+  `system.physics.data`;
+- `params`: initial parameter vector. Its length must equal
+  `system.num_parameters`;
+- `matrixtype`: `:auto`, `:sparse`, `:tridiagonal`, or `:banded`. The default
+  is `system.matrixtype`.
 """
 function SystemState(
         ::Type{Tu}, system::AbstractSystem{Tv, Tc, Ti, Tm};
@@ -111,8 +120,9 @@ function SystemState(
     nspec = size(system.node_dof, 1)
     n = num_dof(system)
 
-    matrixtype = system.matrixtype
-
+    # With :auto, sparse systems and multidimensional grids use sparse
+    # storage. A one-dimensional dense system can use a tridiagonal matrix
+    # for one species and a banded matrix for several species.
     if matrixtype == :auto
         if !isdensesystem(system) || dim_grid(system.grid) > 1
             matrixtype = :sparse
@@ -167,14 +177,22 @@ SystemState(system::AbstractSystem{Tv, Tc, Ti, Tm}; kwargs...) where {Tv, Tc, Ti
 """
     similar(state; data=state.data)
 
-Create a new state of with the same system, different work arrays, and possibly different data.
-The matrix of the new state initially shares the sparsity structure with `state`.
+Create a fresh work state for the same system.
+
+Numerical solution, residual, update, and parameter-derivative arrays are
+newly allocated, while parameter values are copied. For a sparse Jacobian,
+the column-pointer and row-index arrays are shared with `state` while the
+numerical values are independent, avoiding a repeated sparsity-pattern
+computation. The new state has no linear-solver cache or history. `data` is
+shared by default.
 """
 function Base.similar(state::SystemState; data = state.data)
     system = state.system
     solution = similar(state.solution)
     if issparse(state.matrix)
         csc = SparseMatrixCSC(state.matrix)
+        # Reuse the immutable sparsity structure and allocate only new
+        # numerical values.
         cscnew = SparseMatrixCSC(csc.m, csc.n, csc.colptr, csc.rowval, similar(csc.nzval))
         matrix = ExtendableSparseMatrix(cscnew)
     else
@@ -185,11 +203,14 @@ function Base.similar(state::SystemState; data = state.data)
     else
         generic_matrix = similar(state.generic_matrix)
     end
-    dudp = similar(state.dudp)
+    # similar(state.dudp) would only create an uninitialized vector of
+    # solution-array references, so allocate each parameter derivative
+    # explicitly. Parameter values themselves are copied.
+    dudp = [similar(du) for du in state.dudp]
     residual = similar(state.residual)
     update = similar(state.update)
     linear_cache = nothing
-    params = similar(state.params)
+    params = copy(state.params)
     uhash = zero(UInt64)
     history = nothing
     return SystemState(

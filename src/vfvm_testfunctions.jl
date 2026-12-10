@@ -2,40 +2,52 @@
 """
 $(TYPEDEF)
 
-Data structure containing DenseSystem used to calculate
-test functions for boundary flux calculations.
+Data structure used to calculate test functions for boundary-flux
+calculations.
 
-Type parameters:
-- `Tu`: value type of test functions
-- `Tv`: Default value type of system
+The factory owns a private scalar Laplace system whose solution is the test
+function. Type parameters are:
+- `Tu`: value type of the test function;
+- `Tv`: value type of the original system.
+
+Repeated calls to [`testfunction`](@ref) reuse and mutate `state` and its
+boundary data, so a factory should not be used concurrently.
 
 Fields:
 $(TYPEDFIELDS)
 """
 mutable struct TestFunctionFactory{Tu, Tv}
     """
-    Original system
+    Original system whose grid and parameters define the test function.
     """
     system::AbstractSystem{Tv}
 
     """
-    Test function system state
+    State of the private scalar Laplace system used to compute the test
+    function.
     """
     state::SystemState{Tu}
 
     """
-    Solver control
+    Solver control supplying the linear solver for the test-function solve.
     """
     control::SolverControl
 end
 
 ################################################
 """
-    TestFunctionFactory(system; control= SolverControl())
+    TestFunctionFactory(system; control=SolverControl())
 
-Constructor for TestFunctionFactory from system.
+Construct a test-function factory for `system`.
+
+A private scalar Laplace system is created on the same grid and one species
+is enabled in every cell region. `control` supplies the linear-solver
+configuration used by [`testfunction`](@ref).
 """
 function TestFunctionFactory(system::AbstractSystem{Tv}; control = SolverControl()) where {Tv}
+    # Unit-conductivity Laplace operator: the scalar flux is u_K-u_L and the
+    # storage term is u. Together with the boundary data set in
+    # testfunction, these determine the desired harmonic test function.
     physics = Physics(;
         flux = function (f, u, edge, data)
             return f[1] = u[1] - u[2]
@@ -52,12 +64,13 @@ end
 
 ############################################################################
 """
-    testfunction(factory::TestFunctionFactory, B_0, B_1)
+    testfunction(factory::TestFunctionFactory, bc0, bc1)
 
-Create a test function ``T`` defined in the domain ``Ω`` given by the system
-behind the factory object. Assume  that the  boundary ``Γ=∂Ω=⋃_{i∈ B}Γ_i`` is subdivided into non-overlapping parts
-where the set of boundary regions ``B`` is subdivided into ``B=B_N∪ B_0 ∪ B_1``.
-Create ``T`` by solving
+Create a test function ``T`` on the domain of the factory's original system.
+
+`bc0` and `bc1` are collections of boundary-region indices. The boundary
+regions are partitioned into ``B_N`` (all remaining regions), ``B_0=bc0``,
+and ``B_1=bc1``. Create ``T`` by solving
 ```math
    -Δ T =0 \\quad \\text{in}\\; Ω
 ```
@@ -66,7 +79,10 @@ such that
 - ``T|_{Γ_i} = 0`` for  ``i∈ B_0``,
 - ``T|_{Γ_i} = 1`` for  ``i∈ B_1``.
 
-Returns a vector representing T.
+Return the vector representing `T`.
+
+The factory's private system and boundary arrays are mutated, so repeated
+calls should be treated as sequential and must not be run concurrently.
 """
 function testfunction(factory::TestFunctionFactory{Tv}, bc0, bc1) where {Tv}
     u = unknowns(factory.state.system)
@@ -77,6 +93,9 @@ function testfunction(factory::TestFunctionFactory{Tv}, bc0, bc1) where {Tv}
     factory.state.system.boundary_factors .= 0
     factory.state.system.boundary_values .= 0
 
+    # Boundary assembly forms D*(u-boundary_value). At the zero initial
+    # state, boundary_value=-1 therefore produces the right-hand side of the
+    # direct solve for a test function equal to 1 on this region.
     for i in 1:length(bc1)
         factory.state.system.boundary_factors[1, bc1[i]] = Dirichlet(Tv)
         factory.state.system.boundary_values[1, bc1[i]] = -1
@@ -110,10 +129,14 @@ end
      integrate(system, T, U::AbstractMatrix)
 
 Calculate test function integral for a steady state solution ``u``  
-``∫_Γ T \\vec j(u) ⋅ \\vec n dω ≈ I_{flux}(j, T,u)-I_{func}(r,T,u) + I_{src}(f,T) ``,
+``∫_Γ T \\vec j(u) ⋅ \\vec n dω ≈ I_{flux}(j,T,u) + I_{func}(r,T,u) - I_{src}(f,T) ``,
 see the definition of [test function integral contributions](@ref discrete_appr).
 
-The result is a `nspec` vector giving one value of the integral for each species. 
+The result is an `nspec` vector giving one value for each species. If an edge
+reaction is present, `integrate_TxEdgefunc` is added as well.
+
+Keyword arguments `params` and `data` are forwarded to the contributing
+integrals; `params` must have length `system.num_parameters`.
 """
 function integrate(
         system::AbstractSystem,
@@ -137,20 +160,24 @@ end
 ############################################################################
 
 """
-    integrate(system,T, U::AbstractTransientSolution; rate=true, params, data)
+    integrate(system, T, U::AbstractTransientSolution; rate=true, params, data)
 
 Calculate test function integrals for the transient solution  
-``∫_Γ T \\vec j(u^n) ⋅ \\vec n dω ≈ I_{flux}(j,T,u^n)-I_{func}(r,T,u^n)-\\frac{I_{func}(s,T,u^n)-I_{func}(s,T,u^{n-1})}{t^n-t^{n-1}} + I_{src}(f,T)``
+``∫_Γ T \\vec j(u^n) ⋅ \\vec n dω ≈ I_{flux}(j,T,u^n) + I_{func}(r,T,u^n) +\\frac{I_{func}(s,T,u^n)-I_{func}(s,T,u^{n-1})}{t^n-t^{n-1}} - I_{src}(f,T)``
 for each time interval ``(t^{n-1}, t^n)``, see the definition of [test function integral contributions](@ref discrete_appr).
 
 Keyword arguments:
-- `params`: vector of parameters used to calculate `U`. Default: `[]`.
-- `data`: user data   used to calculate `U`. Default: `data(system)`
-- `rate`: If `rate=true` (default), calculate the flow rate (per second) 
-   through the corresponding boundary. Otherwise, calculate the absolute 
-   amount per time interval. 
+- `params`: parameter vector used for `U`; its length must equal
+  `system.num_parameters`. Default: `[]`.
+- `data`: user data used for `U`. Default: `data(system)`.
+- `rate`: if `true` (default), divide each per-step result by `Δt`; otherwise
+  return the per-step result unchanged.
 
-The result is a `nspec x (nsteps-1)` DiffEqArray.
+Note that the five-argument method already divides the storage difference by
+`Δt`. Consequently, `rate=true` applies another division of the complete
+result by `Δt`; this is the implemented behavior.
+
+The result is a `DiffEqArray` with one `nspec` vector per time interval.
 """
 function integrate(
         sys::AbstractSystem,
@@ -170,14 +197,18 @@ end
 
 Calculate test function integrals for the implicit Euler time step results ``u^n≡`` `U` and
 ``u^{n-1}≡`` `Uold` as 
-``∫_Γ T \\vec j(u^n) ⋅ \\vec n dω ≈ I_{flux}(j,T,u^n)-I_{func}(r,T,u^n)-\\frac{I_{func}(s,T,u^n)-I_{func}(s,T,u^{n-1})}{Δt} + I_{src}(f,T)``,
+``∫_Γ T \\vec j(u^n) ⋅ \\vec n dω ≈ I_{flux}(j,T,u^n) + I_{func}(r,T,u^n) +\\frac{I_{func}(s,T,u^n)-I_{func}(s,T,u^{n-1})}{Δt} - I_{src}(f,T)``,
 see the definition of [test function integral contributions](@ref discrete_appr).
 
 Keyword arguments:
-- `params`: vector of parameters used to calculate `U`. Default: `[]`.
-- `data`: user data   used to calculate `U`. Default: `data(system)`
+- `params`: parameter vector used for `U` and `Uold`; its length must equal
+  `system.num_parameters`. Default: `[]`.
+- `data`: user data used for the callbacks. Default: `data(system)`.
 
-The result is a `nspec` vector giving one value of the integral for each species. 
+The implemented combination is
+`I_flux + I_react - I_src + (I_stor - I_oldstor)/Δt`, plus the edge-reaction
+integral when present. The result is an `nspec` vector with one value per
+species.
 """
 function integrate(
         system::AbstractSystem,
@@ -203,8 +234,13 @@ end
 """
     integrate_TxFunc(system, T, f!, U; kwargs...)
 
-Calculate ``I_{func}(f!,T, U)=∫_Ω T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`. 
-The function `f!` shall have the same signature as a storage or reaction function.
+Calculate ``I_{func}(f!,T, U)=∫_Ω T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`.
+
+`f!` must have the same signature as a storage or reaction callback. Its
+input work vector has the layout `[U[:,inode]; params]`, and `node.fac` is
+the nodal quadrature weight. `params` must have length
+`system.num_parameters`; `data` defaults to `system.physics.data`.
+
 See the definition of [test function integral contributions](@ref discrete_appr).
 """
 function integrate_TxFunc(
@@ -221,6 +257,8 @@ function integrate_TxFunc(
     physics = system.physics
     node = Node(system, 0.0, 1.0)
 
+    # Callback layout: [U_1,...,U_nspec, p_1,...,p_nparams]. Only the
+    # unknown entries are refreshed per node; the parameter tail is set once.
     UK = Array{Tv, 1}(undef, nspecies + nparams)
     YK = Array{Tv, 1}(undef, nspecies)
 
@@ -248,8 +286,11 @@ end
 """
     integrate_TxSrc(system, T, f!; kwargs...)
 
-Calculate ``I_{src}(f!,T)= ∫_Ω T⋅ f! dω`` for a test function `T. 
-The function `f!` shall have the same signature as a storage or reaction function.
+Calculate ``I_{src}(f!,T)=∫_Ω T⋅ f! dω`` for a test function `T`.
+
+`f!` must have the source-callback signature `f!(y,node,data)`. `params`
+must have length `system.num_parameters`, and `data` defaults to
+`system.physics.data`.
 """
 function integrate_TxSrc(
         system::AbstractSystem{Tv}, T, src!::Tsrc;
@@ -283,8 +324,12 @@ end
 """
       integrate_∇TxFlux(system, T, f!, U; kwargs...)
 
-Calculate ``I_{flux}(f!,T, U)=∫_Ω ∇T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`. 
-The function `f!` shall have the same signature as a flux function.
+Calculate ``I_{flux}(f!,T,U)=∫_Ω ∇T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`.
+
+`f!` must have the flux-callback signature. Its input work vector is laid out
+as `[U[:,K]; U[:,L]; params]`, where `K` and `L` are the edge endpoints.
+`params` must have length `system.num_parameters`, and `data` defaults to
+`system.physics.data`.
 """
 function integrate_∇TxFlux(
         system::AbstractSystem,
@@ -301,6 +346,8 @@ function integrate_∇TxFlux(
     @assert nparams == length(params)
 
     edge = Edge(system, 0.0, 1.0)
+    # Callback layout: [U_K, U_L, params]. The two endpoint blocks are
+    # refreshed per edge and the parameter tail is set once.
     UKL = Array{Tv, 1}(undef, 2 * nspecies + nparams)
     YK = Array{Tv, 1}(undef, nspecies)
 
@@ -318,6 +365,9 @@ function integrate_∇TxFlux(
             YK .= zero(Tv)
             flux!(YK, VKL, edge, data)
             for ispec in 1:nspecies
+                # Multiplying the edge flux by T_K-T_L turns the
+                # edge contribution into the test-function-gradient
+                # integral.
                 integral[ispec] += edge.fac * YK[ispec] * (T[edge.node[1]] - T[edge.node[2]])
             end
         end
@@ -334,11 +384,13 @@ where `flux!` is the system flux.
 integrate_∇TxFlux(system, T, U; kwargs...) = integrate_∇TxFlux(system, T, system.physics.flux, U; kwargs...)
 
 """
-      integrate_TxEdgeFunc(system, T, f!, U; kwargs...)
+      integrate_TxEdgefunc(system, T, f!, U; kwargs...)
 
-Calculate ``∫_Ω T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`. 
-The function `f!` shall have the same signature as a flux function, but is assumed
-to describe a reaction term given on edges.
+Calculate ``∫_Ω T⋅ f!(U) dω`` for a test function `T` and unknown vector `U`.
+
+`f!` has the same input layout as a flux callback but describes an
+edge-reaction term. `params` must have length `system.num_parameters`, and
+`data` defaults to `system.physics.data`.
 """
 function integrate_TxEdgefunc(
         system::AbstractSystem, T, func!::Tfunc, U::AbstractMatrix{Tv};
@@ -367,6 +419,9 @@ function integrate_TxEdgefunc(
             YK .= zero(Tv)
             func!(YK, VKL, edge, data)
             for ispec in 1:nspecies
+                # An edge reaction contributes to both endpoint
+                # residuals, hence T_K+T_L rather than the flux
+                # difference T_K-T_L.
                 integral[ispec] += edge.fac * YK[ispec] * (T[edge.node[1]] + T[edge.node[2]])
             end
         end

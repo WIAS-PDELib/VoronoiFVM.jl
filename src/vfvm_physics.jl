@@ -2,7 +2,11 @@
 """
 $(TYPEDEF)
 
-Abstract type for physics.
+Abstract supertype for physics callback collections.
+
+A physics object holds the flux, storage, reaction, source, boundary, and
+optional generic-operator callbacks together with user data and outflow
+configuration. See [`Physics`](@ref).
 """
 abstract type AbstractPhysics end
 
@@ -10,10 +14,10 @@ abstract type AbstractPhysics end
 """
 $(TYPEDEF)
 
-Abstract type for user data.
+Optional abstract supertype for user data passed to physics callbacks.
 
-It is possible but not necessary to make user data a subtype of AbstractData
-and get a  prettyprinting show method.
+User data need not inherit from this type. Subtyping it only enables the
+convenience `show` method which prints field names and values.
 """
 abstract type AbstractData{Tv} end
 
@@ -43,12 +47,20 @@ Pretty print [`AbstractData`](@ref)
 Base.show(io::IO, ::MIME"text/plain", this::AbstractData) = showstruct(io, this)
 
 
-#
-# Dummy callbacks
-#
+"""
+    nofunc(args...)
+
+No-op sentinel for an absent physics callback. Evaluators compare callback
+identity against `nofunc` to avoid invoking trivial terms.
+"""
 function nofunc(args...) end
 
+"""
+    default_storage(f, u, node, data)
 
+Default storage callback `f .= u`, corresponding to unit capacity for every
+species.
+"""
 function default_storage(f, u, node, data)
     return f .= u
 end
@@ -185,22 +197,35 @@ end
 
 """
 ````
-Physics(;data=nothing,
-         flux,
-         reaction,
-         edgereaction,
-         storage,
-         source,
-         breaction,
-         bstorage,
-         boutflow,
-         outflowboundaries,
-         generic,
-         generic_sparsity
-    )
+Physics(; data=nothing,
+          flux=nofunc,
+          storage=default_storage,
+          reaction=nofunc,
+          edgereaction=nofunc,
+          source=nofunc,
+          bflux=nofunc,
+          breaction=nofunc,
+          bsource=nofunc,
+          bstorage=nofunc,
+          boutflow=nofunc,
+          outflowboundaries=Int[],
+          generic=nofunc,
+          generic_sparsity=nofunc)
 ````
 
-Constructor for physics data. For the meaning of the optional keyword arguments, see [`VoronoiFVM.System(grid::ExtendableGrid; kwargs...)`](@ref).
+Construct a physics callback collection.
+
+The callback keywords correspond to the fields of [`Physics`](@ref):
+`bflux` is the boundary-edge flux, and `generic`/`generic_sparsity` initialize
+`generic_operator` and `generic_operator_sparsity`. Unspecified callbacks are
+the no-op `nofunc`, except `storage`, which defaults to `default_storage`,
+i.e. unit storage. `data` is passed to every
+callback, and `outflowboundaries` lists the boundary regions on which
+`boutflow` is evaluated.
+
+Additional keywords are accepted for compatibility but are currently
+ignored. For how the callbacks are used during assembly, see
+[`VoronoiFVM.System(grid::ExtendableGrid; kwargs...)`](@ref).
 """
 function Physics(;
         data = nothing,
@@ -237,6 +262,12 @@ function Physics(;
     )
 end
 
+"""
+    Physics(physics, data)
+
+Return a copy of `physics` with the same callbacks and outflow settings but
+with the user data replaced by `data`.
+"""
 function Physics(physics::Physics, data)
     return Physics(
         physics.flux,
@@ -260,14 +291,15 @@ end
 """
 $(SIGNATURES)
 
-Check if physics object has outflow callback
+Return `true` if `physics.boutflow` is not the `nofunc` sentinel.
 """
 hasoutflow(physics::Physics) = physics.boutflow != nofunc
 
 """
 $(SIGNATURES)
 
-Show physics object
+Print a compact representation of a physics object, including its data type,
+non-trivial callbacks, and configured outflow boundaries.
 """
 function Base.show(io::IO, physics::AbstractPhysics)
     str = "Physics("
@@ -296,15 +328,20 @@ end
 """
     $(TYPEDEF)
 
-Abstract type for evaluator.
+Abstract supertype for wrappers which evaluate physics callbacks with a
+uniform result/Jacobian interface.
 """
 abstract type AbstractEvaluator end
 
 """
     $(TYPEDEF)
 
-Evaluator for functions from physics. Allows to call different types of physic functions (flux, reaction, source)
-an provides  a common interface to different function formats (with data, without data etc.)
+Evaluator for physics callbacks which only require residual values.
+
+The wrapper normalizes source-style callbacks (no unknown argument) and
+solution-dependent callbacks to the same `evaluate!`/`res` interface. The
+result vector is zeroed before every invocation because callbacks may write
+only their active entries.
 
 $(TYPEDFIELDS)
 """
@@ -323,26 +360,31 @@ struct ResEvaluator{Tv <: Number, Func <: Function, G} <: AbstractEvaluator
 end
 
 """
-     ResEvaluator(physics,symb,uproto,geom,nspec)
+     ResEvaluator(physics, data, symb, uproto, geom, nspec)
 
-Constructor for ResEvaluator
-- `physics` Physics object
-- `symb`: symbol naming one of the functions in physics to be wrapped.
-- `uproto`: solution vector prototype,
-- `geom`: node, edge...
-- `nspec`: number of species
+Construct a residual evaluator.
+
+- `physics`: physics object containing the callback;
+- `data`: user data passed to the callback;
+- `symb`: symbol naming the callback field, such as `:flux` or `:reaction`;
+- `uproto`: prototype of the local unknown vector;
+- `geom`: node, boundary node, edge, or boundary edge being assembled;
+- `nspec`: number of species in the local result.
 """
 function ResEvaluator(physics, data, symb::Symbol, uproto::Vector{Tv}, geom, nspec::Int) where {Tv}
     func = getproperty(physics, symb)
 
-    # source functions need special handling here
+    # Source callbacks have signature (f,node,data) and no
+    # unknown argument. All other callbacks receive the current geometry and
+    # a view of the local unknowns. Both wrapper forms zero the result first
+    # so callbacks may leave entries untouched.
     if symb == :source || symb == :bsource
         fwrap = function (y)
             y .= 0
             func(rhs(geom, y), geom, data)
             return nothing
         end
-    else   # Normal functions wihth u as parameter
+    else
         fwrap = function (y, u)
             y .= 0
             ## for ii in ..  uu[geom.speclist[ii]]=u[ii]
@@ -359,7 +401,8 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Call function in evaluator, store result in predefined memory.
+Evaluate a solution-dependent callback and store its residual in `res(e)`.
+The input `u` is interpreted in the local geometry layout.
 """
 function evaluate!(e::ResEvaluator, u)
     e.isnontrivial ? e.fwrap(e.y, u) : nothing
@@ -369,7 +412,8 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Call function in evaluator, store result in predefined memory.
+Evaluate a source-style callback (which has no unknown argument) and store
+its residual in `res(e)`.
 """
 function evaluate!(e::ResEvaluator)
     e.isnontrivial ? e.fwrap(e.y) : nothing
@@ -379,15 +423,19 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Retrieve evaluation result
+Return the residual vector stored in the evaluator.
 """
 res(e::ResEvaluator) = e.y
 
 """
     $(TYPEDEF)
 
-Evaluator for functions from physics and their Jacobians. Allows to call different types of physic functions (flux, reaction, source)
-an provides  a common interface to different function formats (with data, without data etc.)
+Evaluator for physics callbacks which provides both residual values and
+their Jacobian with respect to the local unknowns.
+
+ForwardDiff writes the value and Jacobian into a preallocated
+`DiffResults.DiffResult`. As for [`ResEvaluator`](@ref), the residual is
+zeroed before each callback invocation.
 
 $(TYPEDFIELDS)
 """
@@ -411,12 +459,11 @@ end
 """
     $(SIGNATURES)
 
-Constructor for ResJEvaluator
-- `physics` Physics object
-- `symb`: symbol naming one of the functions in physics to be wrapped.
-- `uproto`: solution vector prototype,
-- `geom`: node, edge...
-- `nspec`: number of species
+Construct a residual/Jacobian evaluator.
+
+The arguments are the same as for
+[`ResEvaluator`](@ref)`(physics,data,symb,uproto,geom,nspec)`. `uproto` also
+defines the Jacobian's column layout, and `nspec` its number of rows.
 """
 function ResJacEvaluator(physics, data, symb::Symbol, uproto::Vector{Tv}, geom, nspec) where {Tv}
     func = getproperty(physics, symb)
@@ -442,7 +489,8 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Call function in evaluator, store result and jacobian in predefined memory.
+Evaluate the callback and its local Jacobian at `u`, storing both in the
+preallocated result object.
 """
 function evaluate!(e::ResJacEvaluator, u)
     if e.isnontrivial
@@ -454,21 +502,21 @@ end
 """
 $(TYPEDSIGNATURES)
 
-Retrieve evaluation result
+Return the residual value stored in the evaluator's result object.
 """
 res(e::ResJacEvaluator) = DiffResults.value(e.result)
 
 """
 $(TYPEDSIGNATURES)
 
-Retrieve Jacobian
+Return the local Jacobian stored in the evaluator's result object.
 """
 jac(e::ResJacEvaluator) = DiffResults.jacobian(e.result)
 
 """
 $(TYPEDSIGNATURES)
 
-Does calling the evaluator giva nontrivial (nonzero) result?
+Return whether the wrapped callback is not the `nofunc` sentinel.
 """
 isnontrivial(e::AbstractEvaluator) = e.isnontrivial
 
@@ -480,9 +528,15 @@ function diffusion_flux(D::T) where {T}
 end
 
 """
-     boundary_dirichlet!(y,u,bnode,ispec,ireg,val)
+     boundary_dirichlet!(y,u,bnode,ispec,ireg,val; penalty=bnode.Dirichlet)
 
-Set Dirichlet boundary condition for species ispec at boundary ibc.
+Add a Dirichlet contribution for species `ispec` if the boundary-node region
+matches `ireg`.
+
+The residual contribution is `penalty * (u[ispec] - val)`. During
+initialization, the primal value `value(val)` is cached in
+`bnode.dirichlet_value[ispec]` so Dirichlet degrees of freedom can be
+initialized consistently, including when `val` is a dual number.
 """
 function boundary_dirichlet!(y, u, bnode::AbstractGeometryItem, ispec, ireg, val; penalty = bnode.Dirichlet)
     if bnode.region == ireg
@@ -494,24 +548,27 @@ function boundary_dirichlet!(y, u, bnode::AbstractGeometryItem, ispec, ireg, val
 end
 
 """
-     boundary_dirichlet!(y,u,bnode; kwargs...)
+     boundary_dirichlet!(y,u,bnode; species=1, region=bnode.region,
+                         value=0, penalty=bnode.Dirichlet)
 
-Keyword argument version:
-- `species`: species number. Default: 1
-- `region`: boundary region number. By default, all boundary regions.
-- `value`: value 
+Keyword-argument version of `boundary_dirichlet!`.
+
+`region` selects the boundary region and defaults to the region currently
+being assembled (`bnode.region`), not to all regions. `value` is the
+Dirichlet value and `penalty` the coefficient of the penalty term.
 """
 function boundary_dirichlet!(y, u, bnode::AbstractGeometryItem; species = 1, region = bnode.region, value = 0, penalty = bnode.Dirichlet)
     return boundary_dirichlet!(y, u, bnode, species, region, value; penalty)
 end
 
 """
-       ramp(t; kwargs...)
-Ramp function for specifying time dependent boundary conditions
+       ramp(t; dt=(0,0.1), du=(0,0))
 
-Keyword arguments:
-- `dt`: Tuple: start and end time of ramp. Default: `(0,0.1)`
-- `du`: Tuple: values at start and end time. Default: `(0,0)`
+Piecewise-linear ramp for time-dependent boundary conditions.
+
+Return `du[1]` before `dt[1]`, `du[2]` from `dt[2]` onward, and linearly
+interpolate between these values inside `dt`. The default is a ramp from
+0 to 0 over the interval `(0,0.1)`, i.e. the constant zero.
 """
 function ramp(t; dt = (0, 0.1), du = (0, 0))
     (t, ubegin, uend, tbegin, tend) = promote(Float64(t), du[1], du[2], dt[1], dt[2])
@@ -528,16 +585,21 @@ end
 """
      boundary_neumann!(y,u,bnode,ispec,ireg,val)
 
-Set Neumann boundary condition for species ispec at boundary ibc.
+Add a Neumann contribution for species `ispec` if the boundary-node region
+matches `ireg`.
+
+The contribution is `-val`, so `y[ispec] -= val`. The sign convention follows
+the residual convention used by the boundary assembly.
 """
 boundary_neumann!(y, u, bnode::AbstractGeometryItem, ispec, ireg, val) = bnode.region == ireg ? y[ispec] -= val : nothing
 
 """
-     boundary_neumann!(y,u,bnode; kwargs...)
-Keyword argument version:
-- `species`: species number. Default: 1
-- `region`: boundary region number. By default, all boundary regions.
-- `value`: value
+     boundary_neumann!(y,u,bnode; species=1, region=bnode.region, value=0)
+
+Keyword-argument version of `boundary_neumann!`.
+
+`region` defaults to the region currently being assembled
+(`bnode.region`).
 """
 function boundary_neumann!(y, u, bnode::AbstractGeometryItem; species = 1, region = bnode.region, value = 0)
     return boundary_neumann!(y, u, bnode, species, region, value)
@@ -547,17 +609,21 @@ end
 """
      boundary_robin!(y,u,bnode,ispec,ireg,fac,val)
 
-Set Robin boundary condition for species ispec at boundary ibc.
+Add a Robin contribution for species `ispec` if the boundary-node region
+matches `ireg`.
+
+The residual contribution is `fac * u[ispec] - val`.
 """
 boundary_robin!(y, u, bnode::AbstractGeometryItem, ispec, ireg, fac, val) = bnode.region == ireg ? y[ispec] += fac * u[ispec] - val : nothing
 
 """
-     boundary_robin!(y,u,bnode, args...; kwargs...)
-Keyword argument version:
-- `species`: species number. Default: 1
-- `region`: boundary region number. By default, all boundary regions.
-- `factor`: factor
-- `value`: value
+     boundary_robin!(y,u,bnode; species=1, region=bnode.region,
+                     factor=0, value=0)
+
+Keyword-argument version of `boundary_robin!`.
+
+`region` defaults to the region currently being assembled
+(`bnode.region`).
 """
 function boundary_robin!(y, u, bnode::AbstractGeometryItem; species = 1, region = bnode.region, factor = 0, value = 0)
     return boundary_robin!(y, u, bnode, species, region, factor, value)

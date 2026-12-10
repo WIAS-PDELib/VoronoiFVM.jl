@@ -2,11 +2,16 @@
     SolverControl
     SolverControl(;kwargs...)
 
-Solver control parameter for time stepping, embedding, Newton method and linear solver control.
-All field names can be used as keyword arguments for [`solve(system::VoronoiFVM.AbstractSystem; kwargs...)`](@ref)
+Solver controls for time stepping, embedding, Newton iteration, and linear
+solves.
 
-Newton's method solves ``F(u)=0`` by the iterative procedure ``u_{i+1}=u_{i} - d_i F'(u_i)^{-1}F(u_i)``
-starting with some initial value ``u_0``, where ``d_i`` is a damping parameter.
+All field names can be used as keyword arguments for
+[`solve(system::VoronoiFVM.AbstractSystem; kwargs...)`](@ref); keyword
+arguments override values in a passed `control` object.
+
+Newton's method solves ``F(u)=0`` by
+``u_{i+1}=u_i-d_i F'(u_i)^{-1}F(u_i)`` starting from ``u_0``, where ``d_i``
+is a damping parameter.
 
 $(TYPEDFIELDS)
 """
@@ -30,14 +35,19 @@ Base.@kwdef mutable struct SolverControl
     verbose::Union{Bool, String} = false
 
     """
-    Tolerance (in terms of norm of Newton update):  
-    terminate if ``\\Delta u_i=||u_{i+1}-u_i||_\\infty <`` `abstol`.
+    Absolute tolerance for the Newton convergence measure.
+
+    The measure is the Newton update when `updatecontrol=true` and the
+    residual otherwise. By default it is the infinity norm. Terminate if ``\\Delta u_i=||u_{i+1}-u_i||_\\infty <`` `abstol`.
     """
     abstol::Float64 = 1.0e-10
 
     """
-    Tolerance (relative to the size of the first update):
-    terminate if ``\\Delta u_i/\\Delta u_1<`` `reltol`.
+    Relative tolerance for the Newton convergence measure.
+
+    The threshold is `reltol` times the measure computed in the first
+    Newton iteration. The measure itself is selected by `updatecontrol`.
+    Terminate if ``\\Delta u_i/\\Delta u_1<`` `reltol`.
     """
     reltol::Float64 = 1.0e-10
 
@@ -77,7 +87,11 @@ Base.@kwdef mutable struct SolverControl
     max_round::Int = 1000
 
     """
-    Calculation of Newton update norm
+    Function computing the Newton convergence measure.
+
+    The default is the infinity norm of the degree-of-freedom vector. With
+    `updatecontrol=true` it is applied to the Newton update, otherwise to the
+    residual.
     """
     unorm::Function = (u) -> LinearAlgebra.norm(dofs(u), Inf) # norm for update calculation
 
@@ -89,7 +103,11 @@ Base.@kwdef mutable struct SolverControl
     updatecontrol::Bool = true
 
     """
-    Functional for roundoff error calculation
+    Function computing the solution norm used for roundoff detection.
+
+    The default is the one-norm of the degree-of-freedom vector. If its
+    relative change stays below `tol_round` for `max_round` consecutive
+    iterations, the nonlinear solve terminates.
     """
     rnorm::Function = (u) -> LinearAlgebra.norm(dofs(u), 1)
 
@@ -121,12 +139,18 @@ Base.@kwdef mutable struct SolverControl
     maxiters_linear::Int = 100
 
     """
-    Update preconditioner in each Newton step ?
+    If true, compute a fresh factorization/preconditioner at every Newton
+    iteration. If false, reuse it between Newton iterations within a step.
     """
     factorize_every_newtonstep::Bool = false
 
     """
-    Update preconditioner in every i-th timestep
+    Request a fresh factorization/preconditioner every `i`-th accepted
+    time/embedding step. A rejected step also forces a fresh factorization
+    for the retry.
+
+    This is independent of `factorize_every_newtonstep`, which controls
+    reuse within a single nonlinear solve.
     """
     factorize_every_timestep::Int = 1
 
@@ -156,17 +180,17 @@ Base.@kwdef mutable struct SolverControl
     Δp_decrease::Float64 = 0.5
 
     """
-    Initial time step  size.
+    Initial time step size.
     """
     Δt::Float64 = 0.1
 
     """
-    Maximal time step size. 
+    Maximal time step size. `fixed_timesteps!` sets this equal to `Δt`.
     """
     Δt_max::Float64 = 1.0
 
     """
-    Minimal time step size.
+    Minimal time step size. Reaching it can abort step-size reduction.
     """
     Δt_min::Float64 = 1.0e-3
 
@@ -194,7 +218,9 @@ Base.@kwdef mutable struct SolverControl
     Δu_max_factor::Float64 = 1.2
 
     """
-    Force first timestep.
+    Accept the first step at `Δt_min`/`Δp_min` even if the update-size
+    rejection criterion would reject it, provided the nonlinear solve itself
+    converged.
     """
     force_first_step::Bool = false
 
@@ -216,22 +242,28 @@ Base.@kwdef mutable struct SolverControl
     handle_exceptions::Bool = false
 
     """
-    Store all steps of transient/embedding problem:
+    If true, store every accepted time/embedding step. If false, store only
+    one result per target interval in `times`/`embed`.
     """
     store_all::Bool = true
 
     """
-    Store transient/embedding solution in memory
+    If true (default), keep transient/embedding states in memory. If false,
+    use JLD2-backed storage where supported; see
+    [`TransientSolution`](@ref).
     """
     in_memory::Bool = true
 
     """
-       Record history
+    If true, record and attach Newton and transient solver histories.
     """
     log = false
 
     """
-    Edge parameter cutoff for rectangular triangles.
+    Reserved edge-parameter cutoff for rectangular triangles.
+
+    This value is passed through to the assembly interface but is currently
+    unused.
     """
     edge_cutoff::Float64 = 0.0
 
@@ -311,11 +343,15 @@ end
 
 """
 ````
-fixed_timesteps!(control,Δt; grow=1.0)
+fixed_timesteps!(control, Δt; grow=1.0)
 ````
 
-Modify control data such that the time steps are fixed to a
-geometric sequence such that Δt_new=Δt_old*grow
+Configure `control` for fixed time steps of size `Δt`.
+
+The nominal, minimum, and maximum step sizes are all set to `Δt`, and
+update-based step rejection is disabled by setting `Δu_opt` to `floatmax()`.
+With the default `grow=1`, every accepted step uses `Δt`. The `grow` value is
+stored in `Δt_grow`; steps cannot grow beyond `Δt`.
 """
 function fixed_timesteps!(control, Δt; grow = 1.0)
     control.Δt = Δt
@@ -335,6 +371,6 @@ end
 """
     NewtonControl
 
-Legacy name of SolverControl
+Legacy alias for [`SolverControl`](@ref).
 """
 const NewtonControl = SolverControl

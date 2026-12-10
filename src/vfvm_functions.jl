@@ -1,4 +1,6 @@
 ##############################################################
+# Nonzero Taylor coefficients of B(x) = x/(exp(x)-1), stored in reverse
+# Horner order from the x^10 coefficient down to the coefficient of x.
 const c1 = 1 / 47_900_160
 const c2 = -1 / 1_209_600
 const c3 = 1 / 30_240
@@ -9,8 +11,12 @@ const c6 = -1 / 2
 """
 $(SIGNATURES)
 
-Calculation of Bernoulli function via Horner scheme based on Taylor
-coefficients around 0.
+Evaluate the Bernoulli function near zero by Horner's scheme using its Taylor
+coefficients.
+
+This internal polynomial representation avoids the loss of derivative
+accuracy observed when the exponential formula is differentiated with
+automatic differentiation at small `x`.
 """
 function bernoulli_horner(x)
     y = x * c1
@@ -26,25 +32,29 @@ function bernoulli_horner(x)
     return y = 1 + y
 end
 
-# Bernoulli thresholds optimized for Float64
+# Below the small-argument threshold, use the Taylor polynomial to keep both
+# values and automatic derivatives accurate. Above the large-argument
+# threshold, asymptotic branches avoid overflow in exp. Both are tuned for
+# Float64.
 const bernoulli_small_threshold = 0.25
 const bernoulli_large_threshold = 50.0
 ##############################################################
 """
 $(SIGNATURES)
 
-Bernoulli function ``B(x)=\\frac{x}{e^x-1}`` for exponentially fitted upwinding.
+Bernoulli function ``B(x)=\\frac{x}{e^x-1}`` for exponentially fitted
+upwinding, with the continuous extension ``B(0)=1``.
 
-The name `fbernoulli` has been chosen to avoid confusion with `Bernoulli` from JuliaStats/Distributions.jl
+For `|x|` below `bernoulli_small_threshold`, a Taylor polynomial is used.
+Although `x / expm1(x)` is accurate for the function value itself, its
+automatic derivative suffers from cancellation in this interval. Outside the
+small-argument interval, `x / expm1(x)` is evaluated directly. Beyond
+`bernoulli_large_threshold` in magnitude, the asymptotic branches `B(x) ≈ -x`
+for negative `x` and `B(x) ≈ 0` for positive `x` avoid overflow in `exp`.
 
-Returns a real number containing the result.
-
-While `x/expm1(x)`  appears to be sufficiently accurate for all `x!=0`, 
-it's derivative calculated via `ForwardDiff.jl` is not, 
-so we use the polynomial approximation in the  
-interval `(-bernoulli_small_threshold, bernoulli_small_threshold)`. 
-
-Also, see the discussion in [#117](https://github.com/WIAS-PDELib/VoronoiFVM.jl/issues/117).
+The name `fbernoulli` avoids a clash with `Bernoulli` from
+JuliaStats/Distributions.jl. See also the discussion in
+[#117](https://github.com/WIAS-PDELib/VoronoiFVM.jl/issues/117).
 """
 function fbernoulli(x)
     return if x < -bernoulli_large_threshold
@@ -63,17 +73,16 @@ end
 """ 
 $(SIGNATURES)
 
-Bernoulli function ``B(x)=\\frac{x}{e^x-1}`` for exponentially
-fitted upwind, joint evaluation for positive and negative
-argument
+Bernoulli function ``B(x)=\\frac{x}{e^x-1}`` and ``B(-x)``, evaluated
+together for exponentially fitted upwinding.
 
-Usually, we need ``B(x), B(-x)`` together, 
-and it is cheaper to calculate them together.
+In drift-diffusion fluxes one usually needs ``B(x)`` and ``B(-x)`` together,
+and they can share the evaluation of the exponential. The second value is
+computed using the identity ``B(-x) = B(x) + x``.
 
-Returns two real numbers containing the result for argument
-`x` and argument `-x`. 
+Return a tuple `(B(x), B(-x))`.
 
-For the general approach to the implementation, see the discussion in [`fbernoulli`](@ref).
+For the general approach to the implementation, see [`fbernoulli`](@ref).
 """
 function fbernoulli_pm(x)
     return if x < -bernoulli_large_threshold
@@ -92,8 +101,15 @@ end
 """
     $(SIGNATURES)
     
-Non-pivoting inplace LU factorization using Doolittle's method.
-Adapted from https://en.wikipedia.org/wiki/LU_decomposition#MATLAB_code_example.
+Overwrite the dense square matrix `LU` with its non-pivoting LU factorization.
+
+The unit lower triangular factor and the upper triangular factor share the
+storage of `LU`. This is the Doolittle variant of Gaussian elimination and is
+intended for the small local systems arising during assembly. No row
+interchanges are performed, so a zero pivot is not handled.
+
+Adapted from
+<https://en.wikipedia.org/wiki/LU_decomposition#MATLAB_code_example>.
 """
 @inline function doolittle_ludecomp!(LU)
     n = size(LU, 1)
@@ -116,9 +132,14 @@ end
 """
 $(SIGNATURES)
 
-Non-pivoting inplace  upper and lower triangular solve of matrix
-factorized with `doolittle_ludecomp!`.
-Adapted from https://en.wikipedia.org/wiki/LU_decomposition#MATLAB_code_example.
+Solve a linear system from a factorization created by
+[`doolittle_ludecomp!`](@ref), overwriting the right-hand side `b` with the
+solution.
+
+Forward substitution uses the implicitly unit diagonal of the lower
+triangular factor, followed by back substitution with the stored upper
+triangular factor. Adapted from
+<https://en.wikipedia.org/wiki/LU_decomposition#MATLAB_code_example>.
 """
 @inline function doolittle_lusolve!(LU, b)
     n = length(b)
@@ -142,12 +163,14 @@ end
 """
 $(SIGNATURES)
 
-Non-allocating, non-pivoting inplace solution of square linear system of equations `A*x=b`
-using [Doolittle's method](https://en.wikipedia.org/wiki/LU_decomposition#Doolittle_algorithm).
+Solve a small dense square system `A*x=b` without allocating and without
+pivoting, using
+[Doolittle's method](https://en.wikipedia.org/wiki/LU_decomposition#Doolittle_algorithm).
 
-After solution, `A` will contain the LU factorization, and `b` the result.
-
-A pivoting version is available with Julia v1.9.
+On return, `A` contains its LU factorization and `b` contains `x`.
+Because no pivoting is performed, this method should only be used for systems
+for which the elimination is known to be stable. The three-argument method
+uses a pivoted factorization instead.
 """
 @inline function inplace_linsolve!(A, b)
     doolittle_ludecomp!(A)
@@ -157,11 +180,12 @@ end
 """
 $(SIGNATURES)
 
-Non-allocating, pivoting, inplace solution of square linear system of equations `A*x=b`
-using LU factorization from RecursiveFactorizations.jl.  
+Solve a dense square system `A*x=b` in place using the pivoted LU
+factorization from RecursiveFactorization.jl.
 
-After solution, `A` will contain the LU factorization, and `b` the result.
-`ipiv` must be an Int64 vector of the same length as `b`.
+On return, `A` contains its LU factorization and `b` contains `x`. `ipiv` is
+caller-provided integer pivot storage with the same length as `b`; supplying
+it keeps the factorization allocation-free.
 """
 @inline function inplace_linsolve!(A, b, ipiv)
     return LinearAlgebra.ldiv!(RecursiveFactorization.lu!(A, ipiv, Val(true), Val(false)), b)
