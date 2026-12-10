@@ -1,22 +1,6 @@
 # Changes
 ## Unreleased
-   - Improved source docstrings throughout the package and added focused
-     implementation comments for assembly, solver control, geometry handling,
-     solution storage, postprocessing, and the SciML interface.
-   - Spliced the remaining docstrings into the manual (`@docs` blocks in
-     `docs/src`) so that the documentation build passes its
-     `checkdocs = :all` check again.
-   - Fixed bibliography data: bare DOI in `CITATIONS.bib`, and dropped the
-     now redundant copy of the `DocumenterCitations` stylesheet.
-   - Made docstring signature lines real code blocks: indented the ones
-     written at the left margin and replaced `$(SIGNATURES)` expansions that
-     came out empty or malformed (form factor `integrate` methods, allocating
-     `DenseSolutionArray` constructors, `map` on a `System`). This clears the
-     `DocumenterCodeBlocks` warnings of the documentation build.
-   - Showed the `params` and `callback` arguments of `ODEProblem` as the
-     keyword arguments they are, instead of listing a positional `callback`.
-   - Fixed the inline math in the description of `Example230_BoundaryFlux`,
-     which the documentation build reported as an unescaped `$`.
+   - Improved source docstrings throughout the package
    - Fixed several inconsistencies uncovered while documenting: keyword
      forwarding in `plothistory(sys,tsol)`, time-indexed SciML reshaping,
      honoring of the `SystemState` `matrixtype` keyword, boundary-edge
