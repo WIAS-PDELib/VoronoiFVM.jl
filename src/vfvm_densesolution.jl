@@ -22,7 +22,7 @@ end
 
 
 """
- $(TYPEDSIGNATURES)
+    $(TYPEDSIGNATURES)
 
 Wrap an existing `nspec × nnodes` matrix without copying it and set
 `history=nothing`.
@@ -37,7 +37,7 @@ Wrap a dense solution matrix without copying it.
 solutionarray(u::Matrix{T}) where {T} = DenseSolutionArray{T, 2}(u, nothing)
 
 """
- $(TYPEDSIGNATURES)
+    $(TYPEDSIGNATURES)
 
 Allocate an `nspec × nnodes` dense solution array with undefined values and
 `history=nothing`.
@@ -45,7 +45,7 @@ Allocate an `nspec × nnodes` dense solution array with undefined values and
 DenseSolutionArray{T, 2}(nspec::Int, nnodes::Int) where {T} = DenseSolutionArray{T, 2}(Matrix{T}(nspec, nnodes), nothing)
 
 """
- $(TYPEDSIGNATURES)
+    $(TYPEDSIGNATURES)
 
 Allocate an `nspec × nnodes` dense solution array with undefined values and
 `history=nothing`.
@@ -54,7 +54,7 @@ DenseSolutionArray{T, 2}(::UndefInitializer, nspec::Int, nnodes::Int) where {T} 
 
 
 """
- $(SIGNATURES)
+    $(SIGNATURES)
 
 Return the linear index of species `ispec` at node `K` in the dense storage.
 

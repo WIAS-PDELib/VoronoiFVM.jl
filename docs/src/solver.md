@@ -81,6 +81,7 @@ For testing and teaching purposes, one can obtain residual and linearization at 
 
 ```@docs
 evaluate_residual_and_jacobian
+VoronoiFVM.evaluate_residual_and_jacobian!
 ```
 
 ## [OrdinaryDiffEq.jl transient solver](@id diffeq)

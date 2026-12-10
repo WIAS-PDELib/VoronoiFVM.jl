@@ -92,8 +92,7 @@ Remedy: rename e.g. `x=solve()` to `sol=solve()`
 num_dof
 num_species
 VoronoiFVM.data
-VoronoiFVM.unknowns(system::VoronoiFVM.AbstractSystem; kwargs...)
-VoronoiFVM.unknowns(Tu::Type, system::VoronoiFVM.AbstractSystem; kwargs...)
+VoronoiFVM.unknowns
 Base.map
 Base.map!
 VoronoiFVM.isunknownsof

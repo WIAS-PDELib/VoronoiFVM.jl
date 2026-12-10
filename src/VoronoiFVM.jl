@@ -96,7 +96,7 @@ end
 @public check_allocs, check_allocs!
 
 """
-   $(TYPEDEF)
+    $(TYPEDEF)
 
 Abstract supertype for finite-volume geometry items.
 
@@ -109,7 +109,7 @@ abstract type AbstractGeometryItem{Tc <: Number, Ti <: Integer} end
 export AbstractGeometryItem
 
 """
-   $(TYPEDEF)
+    $(TYPEDEF)
 
 Abstract array-like supertype for stationary solution containers.
 

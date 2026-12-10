@@ -1,5 +1,5 @@
 """
-   $(SIGNATURES)
+    $(SIGNATURES)
 
 Set the grid's coordinate system to the Cartesian system matching its spatial
 dimension (`Cartesian1D`, `Cartesian2D`, or `Cartesian3D`).
@@ -20,7 +20,7 @@ function cartesian!(grid::ExtendableGrid)
 end
 
 """
-   $(SIGNATURES)
+    $(SIGNATURES)
 
 Set the grid's coordinate system to circular symmetry in 1D (`Polar1D`) or
 cylindrical symmetry in 2D (`Cylindrical2D`).
@@ -42,7 +42,7 @@ function circular_symmetric!(grid::ExtendableGrid)
 end
 
 """
-   $(SIGNATURES)
+    $(SIGNATURES)
 
 Set a one-dimensional grid's coordinate system to `Spherical1D`.
 
