@@ -1,14 +1,19 @@
 """
     $(SIGNATURES)
 
-Evaluate functiaon and Jacobian at u if they have not been evaluated before at u.
-See https://github.com/SciML/DifferentialEquations.jl/issues/521 for discussion of another way to do this.
+Evaluate the residual and Jacobian at `(u,t)` if this state has not already
+been assembled.
 
-Evaluation needs to be done with tstep=Inf, like for a stationary problem, because the ODE solvers
-handle the time derivative. 
+The cache key contains both `u` and the physical time, because time-dependent
+physics can produce different residuals for the same unknown vector.
+Evaluation uses `tstep=Inf`, since the ODE solver represents the time
+derivative through the mass matrix. The first actual assembly increments
+`state.history.nd`.
 """
 function _eval_res_jac!(state, u, t)
-    uhash = hash(u)
+    # Assembly uses value(t) below, so exclude dual/time wrappers from the
+    # cache identity while still distinguishing different physical times.
+    uhash = hash((u, value(t)))
     if uhash != state.uhash
         ur = reshape(u, state.system)
         eval_and_assemble(
@@ -25,8 +30,11 @@ end
 """
 $(SIGNATURES)
 
-Interpret the  discrete problem as an ODE/DAE problem. Provide the 
-rhs function for [`SciMLBase.ODEFunction`](@ref).
+Evaluate the right-hand side for the SciML ODE/DAE interface.
+
+Set `du .= -F(u,t)`, where `F` is the assembled residual with `tstep=Inf`.
+Storage is represented separately by [`mass_matrix`](@ref). The shared
+assembly cache is reused when possible and `state.history.nf` is incremented.
 """
 function eval_rhs!(du, u, state, t)
     _eval_res_jac!(state, u, t)
@@ -38,8 +46,10 @@ end
 """
 $(SIGNATURES)
 
-Interpret the  discrete problem as an ODE/DAE problem. Provide the 
-jacobi matrix calculation function for [`SciMLBase.ODEFunction`](@ref)
+Evaluate the Jacobian for the SciML ODE/DAE interface.
+
+Set `J` to `-∂F/∂u` at `(u,t)`, reusing the residual/Jacobian assembly cache
+when possible, and increment `state.history.njac`.
 """
 function eval_jacobian!(J, u, state, t)
     _eval_res_jac!(state, u, t)
@@ -52,8 +62,15 @@ end
 """
 $(SIGNATURES)
 
-Calculate the mass matrix for use with [`SciMLBase.ODEFunction`](@ref).
-Return a Diagonal matrix if it occurs to be diagonal, otherwise return a sparse matrix
+Assemble the constant mass matrix for a SciML `ODEFunction`.
+
+The storage and boundary-storage Jacobians are evaluated at the zero state
+and assembled into a matrix with the same sparsity pattern as
+`state.matrix`. Return a `Diagonal` if the assembled matrix is diagonal and
+the sparse matrix otherwise.
+
+This matrix is constant. A state-dependent nonlinear storage term therefore
+cannot be represented exactly by this mass-matrix form.
 """
 function mass_matrix(state::SystemState{Tv, TMatrix, TSolArray, TData}) where {Tv, TMatrix, TSolArray, TData}
     physics = state.system.physics
@@ -95,15 +112,13 @@ function mass_matrix(state::SystemState{Tv, TMatrix, TSolArray, TData}) where {T
     end
     return isdiag(M) ? Diagonal([M[i, i] for i in 1:ndof]) : M
 end
-1
 """
 $(SIGNATURES)
-Prepare system for use with VoronoiFVMDiffEq.
+Prepare a system state for the SciML ODE/DAE interface.
 
-- `jacval`: value at which to evaluate jacobian to obtatin prototype
-- `tjac`: time moment for jacobian
- 
-Returns a prototype for the jacobian.
+Reset `state.history` to a [`DiffEqHistory`](@ref), complete the system, and
+evaluate at `(jacval,tjac)` to establish the Jacobian sparsity pattern.
+Return the resulting Jacobian prototype `state.matrix`.
 """
 function prepare_diffeq!(state, jacval, tjac)
     state.history = DiffEqHistory()
@@ -117,15 +132,17 @@ end
 # API
 
 """
-     ODEFunction(state; jacval = unknowns(sys, 0), tjac = 0 )
-    
-Create an [ODEFunction](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems).
-For more documentation, see [`SciMLBase.ODEFunction(state::VoronoiFVM.SystemState; kwargs...)`](@ref)
-`jacval` and `tjac` are passed to [`prepare_diffeq!`](@ref) and used there to calculate the Jacobian prototype.
+     ODEFunction(state; jacval=unknowns(state.system; inival=0), tjac=0)
+
+Create a SciML `ODEFunction` in mass-matrix form for a `SystemState`.
+
+The right-hand side is `-F` and the Jacobian is `-∂F/∂u`; the storage term
+is supplied separately by [`mass_matrix`](@ref). `jacval` and `tjac` are
+passed to [`prepare_diffeq!`](@ref) to establish the Jacobian prototype.
 
 Defined in VoronoiFVM.jl.
 """
-function SciMLBase.ODEFunction(state::SystemState; jacval = unknowns(sys, 0), tjac = 0)
+function SciMLBase.ODEFunction(state::SystemState; jacval = unknowns(state.system; inival = 0), tjac = 0)
     massmatrix = mass_matrix(state)
     jac_prototype = prepare_diffeq!(state, dofs(jacval), tjac)
     return SciMLBase.ODEFunction(
@@ -156,10 +173,12 @@ Defined in VoronoiFVM.jl.
 SciMLBase.ODEFunction(sys::System; kwargs...) = SciMLBase.ODEFunction(SystemState(sys); kwargs...)
 
 """
-    ODEProblem(state,inival,tspan,callback=SciMLBase.CallbackSet())
+    ODEProblem(state, inival, tspan; params = state.params, callback = SciMLBase.CallbackSet())
 
 Create an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems) from  a
-system state. See [`SciMLBase.ODEProblem(sys::VoronoiFVM.System, inival, tspan;kwargs...)`](@ref)
+system state. Both `params` and `callback` are keyword arguments: `params` is
+copied into `state.params`, `callback` is passed on to SciML. See
+[`SciMLBase.ODEProblem(sys::VoronoiFVM.System, inival, tspan;kwargs...)`](@ref)
 for more documentation.
 
 Defined in VoronoiFVM.jl.
@@ -174,8 +193,8 @@ function SciMLBase.ODEProblem(
 end
 
 """
-    ODEProblem(system,inival,tspan,callback=SciMLBase.CallbackSet())
-    
+    ODEProblem(system, inival, tspan; params = zeros(system.num_parameters), kwargs...)
+
 Create an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems)
 in [mass matrix form](https://diffeq.sciml.ai/stable/solvers/dae_solve/#OrdinaryDiffEq.jl-(Mass-Matrix))
 which can  be handled by ODE solvers from [DifferentialEquations.jl](https://github.com/SciML/DifferentialEquations.jl).
@@ -183,8 +202,12 @@ which can  be handled by ODE solvers from [DifferentialEquations.jl](https://git
 Parameters:
 - `system`: A [`VoronoiFVM.System`](https://WIAS-PDELib.github.io/VoronoiFVM.jl/stable/system/#VoronoiFVM.System-Tuple{ExtendableGrid})
 - `inival`: Initial value. Consider to  pass a stationary solution at `tspan[1]`.
-- `tspan`: Time interval 
-- `callback` : (optional) [callback](https://diffeq.sciml.ai/stable/features/callback_functions/#Using-Callbacks) for ODE solver 
+- `tspan`: Time interval
+
+Keyword arguments:
+- `params`: (optional) parameter vector. Default: zeros
+- `kwargs...`: passed on to the [`SystemState`](@ref) based method, e.g.
+  `callback` for an [ODE solver callback](https://diffeq.sciml.ai/stable/features/callback_functions/#Using-Callbacks)
 
 The method returns an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems) which can be solved
 by [solve()](https://diffeq.sciml.ai/stable/basics/common_solver_opts/).
@@ -200,12 +223,14 @@ end
 
 """
     reshape(ode_solution, system; times=nothing, state=nothing)
-Create a [`TransientSolution`](@ref) from the output of the ode solver which
-reflects the species structure of the system ignored by the ODE solver.
-Howvever the interpolation behind `reshaped_sol(t)` will be linear and ignores the possibility
-of higher order interpolations with `ode_sol`.
+Create a [`TransientSolution`](@ref) from a SciML ODE solution, restoring the
+species/node structure ignored by the ODE solver.
 
-If `times` is specified, the (possibly higher order) interpolated solution at the given moments of time will be returned.
+If `times` is given, evaluate `ode_solution` at those times first. The
+returned `TransientSolution` uses its own linear interpolation, so
+`reshaped_sol(t)` does not reproduce a higher-order interpolation available
+from `ode_solution`. If `state` is supplied, its history is attached to the
+result.
 
 Defined in VoronoiFVM.jl.
 """
@@ -214,7 +239,7 @@ function Base.reshape(sol::AbstractDiffEqArray, sys::AbstractSystem; times = not
         tsol = TransientSolution([reshape(sol.u[i], sys) for i in 1:length(sol.u)], sol.t)
     else
         isol = sol(times)
-        tsol = TransientSolution([reshape(isol[i], sys) for t in 1:length(times)], times)
+        tsol = TransientSolution([reshape(isol[i], sys) for i in eachindex(times)], times)
     end
     if !isnothing(state)
         tsol.history = state.history

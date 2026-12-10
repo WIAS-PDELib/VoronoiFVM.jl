@@ -28,6 +28,13 @@ VoronoiFVM.update_grid_cellwise!
 VoronoiFVM.update_grid_edgewise!
 VoronoiFVM.sysmutatelock
 VoronoiFVM._complete!
+VoronoiFVM._initialize_dirichlet!
+```
+
+## Form factors
+```@docs
+VoronoiFVM.cellfactors!
+VoronoiFVM.bfacefactors!
 ```
 
 ## Global node and edge assembly loops
@@ -95,9 +102,16 @@ VoronoiFVM.AbstractNode
 VoronoiFVM.AbstractNodeData
 VoronoiFVM.AbstractEdge
 VoronoiFVM.AbstractEdgeData
+VoronoiFVM.DParameters
 VoronoiFVM.outflownode!
 VoronoiFVM.NodeUnknowns
 VoronoiFVM.NodeRHS
+VoronoiFVM.EdgeUnknowns
+VoronoiFVM.EdgeRHS
+VoronoiFVM.BNodeUnknowns
+VoronoiFVM.BNodeRHS
+VoronoiFVM.BEdgeUnknowns
+VoronoiFVM.BEdgeRHS
 ```
 
 ## Global assembly & helpers
@@ -107,6 +121,7 @@ VoronoiFVM.solve_step!
 VoronoiFVM.solve_transient!
 VoronoiFVM.eval_and_assemble
 VoronoiFVM._eval_and_assemble_generic_operator
+VoronoiFVM._solve_linear!
 VoronoiFVM._addnz
 VoronoiFVM._add
 ```

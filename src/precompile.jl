@@ -1,6 +1,9 @@
 ## Attempt on https://discourse.julialang.org/t/22-seconds-to-3-and-now-more-lets-fix-all-of-the-differentialequations-jl-universe-compile-times/66313
 using PrecompileTools
 @static if VERSION > v"1.7" && !Sys.isapple()
+    # Exercise the main System construction, assembly, and solve paths in one
+    # through three space dimensions. Keeping the workload small limits
+    # precompilation cost while still covering both assembly strategies.
     PrecompileTools.@compile_workload let
         function lin1()
             n = 5

@@ -482,12 +482,19 @@ function assemble_bedges(
 end
 
 """
-   $(SIGNATURES)
+    $(SIGNATURES)
 
-Main assembly method.
+Evaluate the nonlinear residual and assemble its Jacobian.
 
-Evaluate solution with result in right hand side F and 
-assemble Jacobi matrix into system.matrix.
+`U` is the current Newton iterate and `UOld` the old time-level solution.
+The residual is written to `F`, the Jacobian to `matrix`, parameter
+derivatives to `dudp`, and any generic-operator Jacobian to
+`generic_matrix`. Storage terms are multiplied by `1/tstep`, which is zero
+for `tstep=Inf` (stationary assembly). `λ` is the embedding parameter.
+
+The return value is `(allncallocs, allnballocs, neval)`, containing the
+measured cell and boundary assembly allocations and a flag indicating
+whether these measurements should be used for allocation diagnostics.
 """
 function eval_and_assemble(
         system,
@@ -542,6 +549,9 @@ function eval_and_assemble(
             nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
         end
         nballocs[part] = nballoc
+        # Edge-wise assembly needs separate parallel regions for nodes and
+        # edges: an edge updates both endpoint DOFs and therefore cannot share
+        # the node loop's partition-coloring invariant.
     elseif system.assembly_type == :edgewise
         for color in pcolors(system.assembly_data)
             Threads.@threads for part in pcolor_partitions(system.assembly_data, color)
@@ -568,6 +578,9 @@ function eval_and_assemble(
                 nballocs[part] = nballoc
             end
         end
+        # Cell-wise partitions own their complete local stencil, so node and
+        # edge contributions can be assembled in one parallel region per
+        # color.
     else # system.assembly_type == :cellwise
         for color in pcolors(system.assembly_data)
             Threads.@threads for part in pcolor_partitions(system.assembly_data, color)
@@ -596,8 +609,9 @@ function eval_and_assemble(
     allncallocs = sum(ncallocs)
     allnballocs = sum(nballocs)
 
-    # if  no new matrix entries have been created, we should see no allocations
-    # in the previous two loops
+    # Ignore allocation measurements while the sparse pattern is still
+    # growing: those allocations are initialization work, not evidence of
+    # per-assembly allocations.
     neval = 1
     if !noallocs(matrix)
         allncallocs = 0
@@ -606,6 +620,8 @@ function eval_and_assemble(
     end
 
     if num_partitions(grid) > 1
+        # On partitioned grids, small counts are fixed parallel overhead
+        # rather than costs scaling with the number of cells/boundary faces.
         # If allocation numbers don't scale with grid size, we can ignore them
         if allncallocs < num_cells(system.grid) / 2
             allncallocs = 0
@@ -622,7 +638,13 @@ function eval_and_assemble(
 end
 
 """
-Evaluate and assemble jacobian for generic operator part.
+$(SIGNATURES)
+
+Evaluate the generic operator, add its value to the residual `F`, and merge
+its Jacobian into `matrix`.
+
+The generic operator acts on the full solution vector and uses the sparsity
+structure stored in `generic_matrix`.
 """
 function _eval_and_assemble_generic_operator(system::AbstractSystem, matrix, generic_matrix, data, U, F)
     if !has_generic_operator(system)

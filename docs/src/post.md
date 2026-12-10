@@ -36,6 +36,7 @@ nodevolumes
 
 ## Solution integrals
 ```@docs
+VoronoiFVM.SolutionIntegral
 VoronoiFVM.integrate(::VoronoiFVM.AbstractSystem, ::Any, ::AbstractMatrix{Tu}; boundary, data) where Tu
 VoronoiFVM.integrate(::VoronoiFVM.AbstractSystem, ::Any, ::VoronoiFVM.AbstractTransientSolution; boundary, data)
 VoronoiFVM.integrate(::VoronoiFVM.AbstractSystem, ::AbstractMatrix)
