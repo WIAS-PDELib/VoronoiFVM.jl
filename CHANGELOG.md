@@ -13,6 +13,10 @@
      came out empty or malformed (form factor `integrate` methods, allocating
      `DenseSolutionArray` constructors, `map` on a `System`). This clears the
      `DocumenterCodeBlocks` warnings of the documentation build.
+   - Showed the `params` and `callback` arguments of `ODEProblem` as the
+     keyword arguments they are, instead of listing a positional `callback`.
+   - Fixed the inline math in the description of `Example230_BoundaryFlux`,
+     which the documentation build reported as an unescaped `$`.
    - Fixed several inconsistencies uncovered while documenting: keyword
      forwarding in `plothistory(sys,tsol)`, time-indexed SciML reshaping,
      honoring of the `SystemState` `matrixtype` keyword, boundary-edge

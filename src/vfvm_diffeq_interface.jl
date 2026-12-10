@@ -173,10 +173,12 @@ Defined in VoronoiFVM.jl.
 SciMLBase.ODEFunction(sys::System; kwargs...) = SciMLBase.ODEFunction(SystemState(sys); kwargs...)
 
 """
-    ODEProblem(state,inival,tspan,callback=SciMLBase.CallbackSet())
+    ODEProblem(state, inival, tspan; params = state.params, callback = SciMLBase.CallbackSet())
 
 Create an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems) from  a
-system state. See [`SciMLBase.ODEProblem(sys::VoronoiFVM.System, inival, tspan;kwargs...)`](@ref)
+system state. Both `params` and `callback` are keyword arguments: `params` is
+copied into `state.params`, `callback` is passed on to SciML. See
+[`SciMLBase.ODEProblem(sys::VoronoiFVM.System, inival, tspan;kwargs...)`](@ref)
 for more documentation.
 
 Defined in VoronoiFVM.jl.
@@ -191,8 +193,8 @@ function SciMLBase.ODEProblem(
 end
 
 """
-    ODEProblem(system,inival,tspan,callback=SciMLBase.CallbackSet())
-    
+    ODEProblem(system, inival, tspan; params = zeros(system.num_parameters), kwargs...)
+
 Create an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems)
 in [mass matrix form](https://diffeq.sciml.ai/stable/solvers/dae_solve/#OrdinaryDiffEq.jl-(Mass-Matrix))
 which can  be handled by ODE solvers from [DifferentialEquations.jl](https://github.com/SciML/DifferentialEquations.jl).
@@ -200,8 +202,12 @@ which can  be handled by ODE solvers from [DifferentialEquations.jl](https://git
 Parameters:
 - `system`: A [`VoronoiFVM.System`](https://WIAS-PDELib.github.io/VoronoiFVM.jl/stable/system/#VoronoiFVM.System-Tuple{ExtendableGrid})
 - `inival`: Initial value. Consider to  pass a stationary solution at `tspan[1]`.
-- `tspan`: Time interval 
-- `callback` : (optional) [callback](https://diffeq.sciml.ai/stable/features/callback_functions/#Using-Callbacks) for ODE solver 
+- `tspan`: Time interval
+
+Keyword arguments:
+- `params`: (optional) parameter vector. Default: zeros
+- `kwargs...`: passed on to the [`SystemState`](@ref) based method, e.g.
+  `callback` for an [ODE solver callback](https://diffeq.sciml.ai/stable/features/callback_functions/#Using-Callbacks)
 
 The method returns an [ODEProblem](https://diffeq.sciml.ai/stable/basics/overview/#Defining-Problems) which can be solved
 by [solve()](https://diffeq.sciml.ai/stable/basics/common_solver_opts/).
