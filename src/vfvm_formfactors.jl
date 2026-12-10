@@ -6,9 +6,20 @@ Form factor + edge velocity calculation
 """
 $(SIGNATURES)
 
-Calculate node volume  and voronoi surface contributions for cell.
-"""
+Compute the finite-volume geometry factors contributed by one cell.
 
+On return, `nodefac[i]` contains the part of the control volume around local
+node `i` which belongs to this cell, and `edgefac[j]` contains
+``\\sigma_{kl}/h_{kl}`` for local edge `j`. Here ``h_{kl}`` is the distance
+between the two edge nodes and ``\\sigma_{kl}`` is the measure of their common
+Voronoi interface. In one and two space dimensions, "volume" means length and
+area, respectively. For curvilinear coordinate systems, the factors include
+the corresponding angular integration factor.
+
+The methods dispatch on the cell geometry (`Edge1D`, `Triangle2D`,
+`Tetrahedron3D`) and the coordinate system. Results are written to the
+caller-provided local buffers `nodefac` and `edgefac`.
+"""
 function cellfactors!(T::Type{Edge1D}, ::Type{Cartesian1D}, coord, cellnodes, icell, nodefac, edgefac)
     en = local_celledgenodes(T)
     K = cellnodes[en[1, 1], icell]
@@ -22,6 +33,9 @@ function cellfactors!(T::Type{Edge1D}, ::Type{Cartesian1D}, coord, cellnodes, ic
     return nothing
 end
 
+# In axisymmetric coordinates, a radial interval represents a cylindrical
+# shell. The interface at rhalf and the two half-shell volumes therefore carry
+# the factors 2πr and π(r1²-r0²), respectively.
 function cellfactors!(T::Type{Edge1D}, ::Type{<:Polar1D}, coord, cellnodes, icell, nodefac, edgefac)
     en = local_celledgenodes(T)
     K = cellnodes[en[1, 1], icell]
@@ -42,6 +56,7 @@ function cellfactors!(T::Type{Edge1D}, ::Type{<:Polar1D}, coord, cellnodes, icel
     return nothing
 end
 
+# Spherical shells use surface area 4πr² and shell volume 4π/3(r1³-r0³).
 function cellfactors!(T::Type{Edge1D}, ::Type{<:Spherical1D}, coord, cellnodes, icell, nodefac, edgefac)
     en = local_celledgenodes(T)
     K = cellnodes[en[1, 1], icell]
@@ -65,13 +80,16 @@ function cellfactors!(T::Type{Triangle2D}, ::Type{Cartesian2D}, coord, cellnodes
     en = local_celledgenodes(T)
     @views n = cellnodes[:, icell]
 
-    # Fill matrix of edge vectors
+    # Column j of V is x_K - x_L for local edge j. These three vectors determine
+    # both the triangle area and, via their squared lengths, the Voronoi
+    # interface/edge-length ratios below.
     V = @SMatrix[
         coord[1, n[en[1, 1]]] - coord[1, n[en[2, 1]]] coord[1, n[en[1, 2]]] - coord[1, n[en[2, 2]]] coord[1, n[en[1, 3]]] - coord[1, n[en[2, 3]]];
         coord[2, n[en[1, 1]]] - coord[2, n[en[2, 1]]] coord[2, n[en[1, 2]]] - coord[2, n[en[2, 2]]] coord[2, n[en[1, 3]]] - coord[2, n[en[2, 3]]]
     ]
 
-    # Compute determinant
+    # Twice the triangle area. The determinant uses two edge vectors; ivol is
+    # its reciprocal and occurs in all three edge form factors.
     det = V[1, 3] * V[2, 2] - V[1, 2] * V[2, 3]
     vol = abs(0.5 * det)
     ivol = 1.0 / vol
@@ -103,13 +121,16 @@ function cellfactors!(T::Type{Triangle2D}, ::Type{Cylindrical2D}, coord, cellnod
     en = local_celledgenodes(T)
     @views n = cellnodes[:, icell]
 
-    # Fill matrix of edge vectors
+    # Column j of V is x_K - x_L for local edge j. These three vectors determine
+    # both the triangle area and, via their squared lengths, the Voronoi
+    # interface/edge-length ratios below.
     V = @SMatrix[
         coord[1, n[en[1, 1]]] - coord[1, n[en[2, 1]]] coord[1, n[en[1, 2]]] - coord[1, n[en[2, 2]]] coord[1, n[en[1, 3]]] - coord[1, n[en[2, 3]]];
         coord[2, n[en[1, 1]]] - coord[2, n[en[2, 1]]] coord[2, n[en[1, 2]]] - coord[2, n[en[2, 2]]] coord[2, n[en[1, 3]]] - coord[2, n[en[2, 3]]]
     ]
 
-    # Compute determinant
+    # Twice the triangle area. The determinant uses two edge vectors; ivol is
+    # its reciprocal and occurs in all three edge form factors.
     det = V[1, 3] * V[2, 2] - V[1, 2] * V[2, 3]
     vol = abs(0.5 * det)
     ivol = 1.0 / vol
@@ -167,6 +188,11 @@ function cellfactors!(T::Type{Tetrahedron3D}, ::Type{Cartesian3D}, coord, cellno
     @views pp1 = en[1, :]
     @views pp2 = en[2, :]
 
+    # The following index tables encode the tetrahedron's local edge topology.
+    # For each vertex, pi1/pi2/pi3 identify the three edges of the opposite face
+    # and po1/po2/po3 the three edges incident to the vertex itself. They let
+    # the loop below distribute each of the four Voronoi subvolumes to its three
+    # adjacent edges without allocating temporary index arrays.
     pi1 = (5, 6, 5, 1)
     pi2 = (6, 3, 1, 4)
     pi3 = (4, 2, 3, 2)
@@ -238,9 +264,18 @@ end
 """
 $(SIGNATURES)
 
-Calculate node volume  contributions for boundary face.
-"""
+Compute the finite-volume geometry factors contributed by one boundary face.
 
+`nodefac[i]` receives the share of the boundary-face measure associated with
+local node `i`. For two-dimensional grids this is a boundary length and for
+three-dimensional grids a boundary-face area. In one dimension the underlying
+boundary is a point. Rotational symmetry contributes the appropriate angular
+factor in each case. Methods which need boundary-edge factors also fill
+`edgefac`.
+
+Like [`cellfactors!`](@ref), this routine dispatches on the face geometry and
+coordinate system and writes its results into caller-provided buffers.
+"""
 function bfacefactors!(T::Type{Vertex0D}, ::Type{Cartesian1D}, coord, bfacenodes, ibface, nodefac, edgefac)
     nodefac[1] = 1.0
     return nothing
@@ -339,10 +374,15 @@ end
 """
 $(SIGNATURES)
 
-This is an internal function to integrate `velofunc` along the edge ``\\sigma=\\overline{\\mathtt{coordl}\\,\\mathtt{coordr}}``
-between the ``x_K`` and ``x_L`` where ``\\mathtt{hnormal}=x_K-x_L`` using [Simpson's Rule](https://en.wikipedia.org/wiki/Simpson%27s_rule).
-To be precise, compute for a cartesian coordinate system:
-``\\int_{\\sigma} \\mathbf{v} \\cdot \\mathbf{n} \\,\\mathrm{ds} \\lvert x_K - x_L \\rvert / \\lvert\\sigma\\rvert``.
+Evaluate the velocity contribution of one Voronoi interface by Simpson's rule.
+
+The interface is the segment joining `coordl` and `coordr`. `velofunc(x, y)`
+must return a two-component velocity, which is sampled at both endpoints and
+at the midpoint. The three samples are projected onto `hnormal` and weighted
+by ``1/6``, ``2/3``, and ``1/6``, respectively.
+
+This is the Cartesian-coordinate version. It is an internal building block
+for [`edgevelocities`](@ref) and [`bfacevelocities`](@ref).
 """
 function integrate(::Type{<:Cartesian2D}, coordl, coordr, hnormal, velofunc; kwargs...)
     wl = 1.0 / 6.0
@@ -358,9 +398,14 @@ end
 """
 $(SIGNATURES)
 
-This is an internal function similar to `integrate(::Type{<:Cartesian2D},...)`, but computes instead
-``\\int_{\\sigma} r \\, \\mathbf{v} \\cdot \\mathbf{n} \\,\\mathrm{ds} \\lvert x_K - x_L \\rvert / \\left ( \\lvert\\sigma\\rvert r(\\mathrm{mid}(\\sigma)) \\right )``
-where ``r(\\mathrm{mid}(\\sigma))`` is the ``r``-coordinate of the mid-point of ``\\sigma``.
+Cylindrically symmetric counterpart of
+`integrate(::Type{<:Cartesian2D}, coordl, coordr, hnormal, velofunc)`.
+
+The velocity samples are weighted by their radius before Simpson averaging,
+and the result is divided by the radius at the interface midpoint. This
+accounts for the ``2\\pi r`` angular integration factor while retaining the
+normalization expected by the assembly routines. An interface whose midpoint
+lies on the axis has no angular extent and returns zero.
 """
 function integrate(::Type{<:Cylindrical2D}, coordl, coordr, hnormal, velofunc; kwargs...)
     wl = 1.0 / 6.0
@@ -390,9 +435,17 @@ end
 """
 $(SIGNATURES)
 
-Project velocity onto grid edges.
-That is, we compute the path integrals of the given `velofunc` along the 
-Voronoi cell edges as provided by [`integrate`](@ref).
+Project a velocity field onto the grid edges.
+
+For each edge, the adjacent cell circumcenters define its Voronoi interface
+and [`integrate`](@ref) evaluates the projected velocity contribution through
+that interface. In one dimension the velocity is evaluated directly at the
+edge midpoint. The returned vector is indexed by the grid's edge number.
+
+`velofunc` takes the spatial coordinates as separate arguments and returns a
+two-component velocity tuple. In one dimension its second argument is zero.
+The results are intended to be passed, together with
+[`bfacevelocities`](@ref), to [`calc_divergences`](@ref).
 """
 function edgevelocities(grid, velofunc::F; kwargs...) where {F}
     @assert dim_space(grid) < 3
@@ -445,7 +498,15 @@ end
 """
 $(SIGNATURES)
 
-Similar to [`edgevelocities`](@ref), but for boundary faces.
+Project a velocity field onto the boundary faces of a grid.
+
+In two dimensions each boundary face is split at its midpoint and the
+contributions of the two half-faces are stored in rows 1 and 2 of the returned
+`2 × num_bfaces(grid)` matrix. In one dimension only the first row is used.
+The columns are indexed by boundary-face number.
+
+`velofunc` has the same calling convention as for
+[`edgevelocities`](@ref).
 """
 function bfacevelocities(grid::ExtendableGrid{Tc, Ti}, velofunc::F; kwargs...) where {Tc, Ti, F}
     @assert dim_space(grid) < 3
@@ -479,10 +540,14 @@ end
 """
 $(SIGNATURES)
 
-Calculate for each Voronoi cell associated with a node of sys.grid
-the divergence of the velocity field used to obtain `evelo` and `bfvelo` via 
-[`edgevelocities`](@ref) and [`bfacevelocities`](@ref) by means of summing
-all `evelos` and `bfvelos` per Voronoi cell.
+Compute one control-volume divergence value per grid node.
+
+The routine balances the edge contributions `evelo` and boundary-face
+contributions `bfvelo` around every Voronoi cell. Usually these arrays are
+obtained from [`edgevelocities`](@ref) and [`bfacevelocities`](@ref). A
+discretely divergence-free velocity field therefore gives values close to
+zero (up to discretization and roundoff error). The returned vector is indexed
+by grid node number.
 """
 function calc_divergences(sys, evelo, bfvelo)
     boundary_assem_data = sys.boundary_assembly_data
@@ -528,6 +593,13 @@ function calc_divergences(sys, evelo, bfvelo)
     return div4nodes
 end
 
+"""
+$(SIGNATURES)
+
+Convenience method which first projects `velofunc` with
+[`edgevelocities`](@ref) and [`bfacevelocities`](@ref), and then balances the
+resulting fluxes with `calc_divergences(sys, evelo, bfvelo)`.
+"""
 function calc_divergences(sys, velofunc)
     grid = sys.grid
     evelo = edgevelocities(grid, velofunc)
@@ -539,6 +611,10 @@ end
 """
 $(SIGNATURES)
 
-Node form factors per boundary face
+Return the node form factors used by the boundary assembly of `sys`.
+
+The returned matrix has one column per boundary face. Its entries describe
+how the boundary-face measure is distributed over the local face nodes and
+include any coordinate-system factors.
 """
 bfacenodefactors(sys) = sys.boundary_assembly_data.nodefactors

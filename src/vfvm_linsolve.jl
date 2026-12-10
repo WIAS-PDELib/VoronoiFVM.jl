@@ -3,6 +3,16 @@
 canonical_matrix(A) = A
 canonical_matrix(A::AbstractExtendableSparseMatrixCSC) = SparseMatrixCSC(A)
 
+"""
+$(SIGNATURES)
+
+Solve `A*u=b` through a cached LinearSolve problem.
+
+`state.linear_cache` is created on the first call and reinitialized on later
+calls. Setup and solve times, factorization count, and linear iteration count
+are accumulated in `nlhistory`. If `control.handle_exceptions=true`, solver
+failures are wrapped in `LinearSolverError`; interrupts are always rethrown.
+"""
 function _solve_linear!(u, state, nlhistory, control, method_linear, A, b, reuse_precs)
 
     if isnothing(state.linear_cache)
@@ -28,6 +38,8 @@ function _solve_linear!(u, state, nlhistory, control, method_linear, A, b, reuse
             _info(out)
         end
     else
+        # reinit! always updates the matrix and right-hand side. The flag
+        # only controls whether the factorization/preconditioner is reused.
         nlhistory.tlinsolve_setup += @elapsed begin
             reinit!(state.linear_cache; A = canonical_matrix(A), b, reuse_precs)
         end

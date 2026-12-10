@@ -2,7 +2,12 @@
 """
 $(TYPEDEF)
 
-Abstract supertype of quantities
+Abstract supertype for quantities used to identify solution components in
+physics callbacks and region-wise postprocessing.
+
+A quantity maps a physical unknown to one or more species numbers and has an
+`id` which can index parameter arrays. Concrete quantities may be continuous,
+discontinuous across cell regions, or defined on an interface.
 """
 abstract type AbstractQuantity{Ti <: Integer} end
 
@@ -81,15 +86,14 @@ struct InterfaceQuantity{Ti} <: AbstractQuantity{Ti}
 end
 
 """
-     InterfaceQuantity(system,regions; ispec=0, id=0)
+     InterfaceQuantity(system, bregions; ispec=0, id=0)
 
 
-Add interface quantity to the boundary regions given in `breg`.
+Add an interface quantity on the boundary regions listed in `bregions`.
 
-Unless specified in `ispec`, the species number is generated
-automatically.
-
-Unless specified by `id`, the quantity ID is generated automatically.
+The boundary regions are stored in the `bregspec` field. Unless specified by
+`ispec`, the species number is generated automatically. Unless specified by
+`id`, the quantity ID is generated automatically.
 """
 function InterfaceQuantity(sys::AbstractSystem{Tv, Tc, Ti, Tm}, bregions::AbstractVector; ispec = 0, id = 0) where {Tv, Tc, Ti, Tm}
     if ispec == 0
@@ -175,8 +179,8 @@ num_quantities(system::AbstractSystem) = system.num_quantities
 """
     subgrids(quantity, system)
 
-Return a vector of subgrids containing a subgrid for each
-region where discontinuous quantity is defined.
+Return one subgrid for each cell region where `quantity` is defined, in
+increasing region order.
 """
 function subgrids(quantity::DiscontinuousQuantity, sys)
     grid = sys.grid
@@ -193,7 +197,8 @@ end
 """
     subgrids(quantity, system)
 
-Return the subgrid where interface quantity is defined.
+Return the boundary subgrid covering the boundary regions where the
+interface quantity is defined.
 """
 function subgrids(quantity::InterfaceQuantity, sys)
     grid = sys.grid
@@ -201,10 +206,13 @@ function subgrids(quantity::InterfaceQuantity, sys)
 end
 
 """
-    views(quantity, subgrids,system)
+    views(U, quantity, subgrids, system)
 
-Return a vector of solutions containing the solutions with respect tp
-each region where discontinuous quantity is defined.
+Return one solution view per region where the quantity is defined, in
+increasing region order.
+
+`subgrids` should be the corresponding result of
+`subgrids(quantity, system)`, and `U` is a stationary solution array.
 """
 function views(U, quantity::DiscontinuousQuantity, subgrids, sys)
     grid = sys.grid
@@ -220,6 +228,14 @@ function views(U, quantity::DiscontinuousQuantity, subgrids, sys)
     return projections
 end
 
+"""
+    views(U, quantity, subgrids, system)
+
+Return views of the single species representing a continuous quantity, one
+for each supplied subgrid.
+
+The current implementation expects one subgrid per cell region.
+"""
 function views(U, quantity::ContinuousQuantity, subgrids, sys)
     grid = sys.grid
     projections = Vector[]
@@ -231,13 +247,18 @@ function views(U, quantity::ContinuousQuantity, subgrids, sys)
     return projections
 end
 
+"""
+    views(U, quantity, bgrid, system)
+
+Return a view of the interface species on the boundary subgrid `bgrid`.
+"""
 function views(U, quantity::InterfaceQuantity, bgrid, sys)
     return view(U[quantity.ispec, :], bgrid)
 end
 
-# just return the first which comes into mind.
-# we need to ensure homogeneity of bregion-region structure.
-# if that is true, this works.
+# Return the cell region adjacent to the first boundary face found in
+# boundary region ibc. This assumes that all faces of ibc have the same
+# adjacent cell region; return 0 if the boundary region does not occur.
 function get_cellregion(sys, ibc)
     grid = sys.grid
     bfregions = grid[BFaceRegions]
@@ -252,9 +273,13 @@ function get_cellregion(sys, ibc)
 end
 
 """
-    boundary_dirichlet(system, quantity, ibc, value)
+    boundary_dirichlet!(system, quantity, ibc, value)
 
-Set Dirichlet boundary `value` for `quantity` at boundary `ibc`.
+Set the Dirichlet boundary value for a discontinuous quantity on boundary
+region `ibc`.
+
+The species is selected from the cell region adjacent to `ibc`; the boundary
+condition itself is applied through `boundary_dirichlet!(sys,ispec,ibc,value)`.
 """
 function boundary_dirichlet!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc, v)
     return boundary_dirichlet!(
@@ -265,6 +290,12 @@ function boundary_dirichlet!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc,
     )
 end
 
+"""
+    boundary_dirichlet!(system, quantity::ContinuousQuantity, ibc, value)
+
+Set the Dirichlet boundary value for the single species `quantity.ispec` on
+boundary region `ibc`.
+"""
 function boundary_dirichlet!(sys::AbstractSystem, q::ContinuousQuantity, ibc, v)
     return boundary_dirichlet!(
         sys,
@@ -274,6 +305,12 @@ function boundary_dirichlet!(sys::AbstractSystem, q::ContinuousQuantity, ibc, v)
     )
 end
 
+"""
+    boundary_neumann!(system, quantity::DiscontinuousQuantity, ibc, value)
+
+Set the Neumann boundary value for a discontinuous quantity on boundary
+region `ibc`, using the species associated with the adjacent cell region.
+"""
 function boundary_neumann!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc, v)
     return boundary_neumann!(
         sys,
@@ -283,6 +320,12 @@ function boundary_neumann!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc, v
     )
 end
 
+"""
+    boundary_neumann!(system, quantity::ContinuousQuantity, ibc, value)
+
+Set the Neumann boundary value for the single species `quantity.ispec` on
+boundary region `ibc`.
+"""
 function boundary_neumann!(sys::AbstractSystem, q::ContinuousQuantity, ibc, v)
     return boundary_neumann!(
         sys,
@@ -292,6 +335,12 @@ function boundary_neumann!(sys::AbstractSystem, q::ContinuousQuantity, ibc, v)
     )
 end
 
+"""
+    boundary_robin!(system, quantity::DiscontinuousQuantity, ibc, α, value)
+
+Set the Robin boundary coefficients for a discontinuous quantity on boundary
+region `ibc`, using the species associated with the adjacent cell region.
+"""
 function boundary_robin!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc, α, v)
     return boundary_robin!(
         sys,
@@ -302,6 +351,12 @@ function boundary_robin!(sys::AbstractSystem, q::DiscontinuousQuantity, ibc, α,
     )
 end
 
+"""
+    boundary_robin!(system, quantity::ContinuousQuantity, ibc, α, value)
+
+Set the Robin boundary coefficients for the single species `quantity.ispec`
+on boundary region `ibc`.
+"""
 function boundary_robin!(sys::AbstractSystem, q::ContinuousQuantity, ibc, α, v)
     return boundary_robin!(
         sys,
@@ -402,7 +457,21 @@ This is meant for vectors indexed by species.
 """
 Base.setindex!(A::Vector, v, q::AbstractQuantity) = A[q.id] = v
 
+"""
+    I[q::ContinuousQuantity, ireg]
+
+Select row `q.id` of a [`SolutionIntegral`](@ref), which stores the result
+for a continuous quantity.
+"""
 Base.getindex(I::SolutionIntegral, cspec::ContinuousQuantity, ireg) = I[cspec.id, ireg]
+
+"""
+    I[q::DiscontinuousQuantity, ireg]
+
+Select the row holding the species `q.regionspec[ireg]` of a discontinuous
+quantity in region `ireg`. `I[q, :]` returns the quantity's entries across all
+regions.
+"""
 Base.getindex(I::SolutionIntegral, dspec::DiscontinuousQuantity, ireg) = I[dspec.regionspec[ireg], ireg]
 function Base.getindex(I::SolutionIntegral, dspec::DiscontinuousQuantity, ::Colon)
     return [I[dspec.regionspec[ireg], ireg] for ireg in 1:size(I, 2)]

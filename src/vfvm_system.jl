@@ -1,64 +1,62 @@
 """
 $(TYPEDEF)
 
-Structure holding data for finite volume system.
+Finite-volume system data: grid, physics, species/DOF bookkeeping, assembly
+structures, and solver metadata.
 
-Subtype of [`AbstractSystem`](@ref).
-
-Type parameters:
-
-- TSpecMat: Type of matrix storing species information (Matrix or SparseMatrixCSC)
-
-For the other type parameters, see [`AbstractSystem`](@ref).
+Subtype of [`AbstractSystem`](@ref). `TSpecMat` is the dense or sparse matrix
+type used for species and degree-of-freedom maps; the remaining type
+parameters are described at [`AbstractSystem`](@ref).
 
 $(TYPEDFIELDS)
 """
 mutable struct System{Tv, Tc, Ti, Tm, TSpecMat <: AbstractMatrix} <: AbstractSystem{Tv, Tc, Ti, Tm}
     """
-    Grid
+    Computational grid.
     """
     grid::ExtendableGrid{Tc, Ti}
 
     """
-    Physics data
+    Physics callbacks and user data.
     """
     physics::Physics
 
     """
-    Array of boundary condition values 
+    Boundary-condition values, `nspec × nbfaceregions`.
     """
     boundary_values::Array{Tv, 2}
 
     """
-    Array of boundary condition factors 
+    Boundary-condition factors, `nspec × nbfaceregions`. A value of
+    `Dirichlet(Tv)` marks a Dirichlet condition.
     """
     boundary_factors::Array{Tv, 2}
 
     """
-    Matrix containing species numbers for inner regions
+    Species enabled in each bulk cell region, `nspec × ncellregions`.
     """
     region_species::TSpecMat
 
     """
-    Matrix containing species numbers for boundary regions
+    Species enabled in each boundary region, `nspec × nbfaceregions`.
     """
     bregion_species::TSpecMat
 
     """
-    Matrix containing degree of freedom numbers for each node
+    DOF numbering/activity map, `nspec × nnodes`. Dense systems store a
+    global DOF number; sparse systems store only active DOFs.
     """
     node_dof::TSpecMat
 
     """
-    - :multidiagonal  (currently disabled)
-    - :sparse
-    - :banded
-    - :tridiagonal
+    Matrix storage selector: `:sparse`, `:banded`, `:tridiagonal`, or
+    `:auto` (resolved when a `SystemState` is created).
     """
     matrixtype::Symbol
 
     """
-    Flag which says if the number of unknowns per node is constant
+    True if every species is active at every node, so no dummy dense DOFs
+    need special handling.
     """
     species_homogeneous::Bool
 
@@ -68,7 +66,7 @@ mutable struct System{Tv, Tc, Ti, Tm, TSpecMat <: AbstractMatrix} <: AbstractSys
     num_quantities::Ti
 
     """
-    Number of parameter the system depends on.
+    Number of parameters the system depends on.
     """
     num_parameters::Ti
 
@@ -83,12 +81,12 @@ mutable struct System{Tv, Tc, Ti, Tm, TSpecMat <: AbstractMatrix} <: AbstractSys
     boundary_assembly_data::AbstractAssemblyData{Tc, Ti}
 
     """
-    :edgewise or :cellwise
+    Assembly strategy: `:edgewise` or `:cellwise`.
     """
     assembly_type::Symbol
 
     """
-    Is the system linear ?
+    If true, solve with a single linear Newton step.
     """
     is_linear::Bool
 
@@ -113,7 +111,8 @@ mutable struct System{Tv, Tc, Ti, Tm, TSpecMat <: AbstractMatrix} <: AbstractSys
     is_complete::Bool
 
     """
-        Reentrant lock used for accesseing grid data in parallel regions
+    Reentrant lock used when accessing grid data from parallel assembly
+    regions.
     """
     gridaccesslock::Base.ReentrantLock
 
@@ -145,17 +144,26 @@ const SparseSystem = System{Tv, Tc, Ti, Tm, SparseMatrixCSC{Ti, Ti}} where {Tv, 
 System(grid; kwargs...)
 ````
     
-Create structure of type [`VoronoiFVM.System{Tv,Ti, Tm, TSpecMat<:AbstractMatrix, TSolArray<:AbstractMatrix}`](@ref)  holding data for finite volume system solution. 
+Create a finite-volume system on `grid` and return a
+[`VoronoiFVM.System`](@ref) holding its grid, physics, species bookkeeping,
+and assembly data.
 
-Parameters: 
+Parameters:
 
-- `grid`: 1, 2 or 3D computational grid of type [`ExtendableGrids.ExtendableGrid`](@extref)
+- `grid`: 1D, 2D, or 3D computational grid of type
+  [`ExtendableGrids.ExtendableGrid`](@extref).
 
 Keyword arguments:
-- `species`: vector of integer species indices. Added to all grid regions, avoiding the need to call [`enable_species!`](@ref) for this default case.
-              If it is kept empty, species have be added to the system after creation via  [`enable_species!`](@ref).
-- `unknown_storage`: string or symbol.  
-    Information  on  species  distribution  is kept  in  sparse  or  dense
+- `valuetype`: element type of unknown values. Default: `coord_type(grid)`.
+- `indextype`: integer type used for grid indices. Default:
+  `index_type(grid)`.
+- `matrixindextype`: integer type for sparse matrix indices. Default:
+  `Int64`.
+- `species`: species index or vector of indices to enable in all cell regions.
+  If empty, species must be added later with [`enable_species!`](@ref).
+- `unknown_storage`: string or symbol selecting the solution storage.
+    Default: `:dense`.
+    Information on species distribution is kept in sparse or dense
     matrices matrices and, correspondingly, the  solution array is of type
     SparseSolutionArray  or matrix,  respectively. In  the case  of sparse
     unknown storage,  the system matrix  handles exactly those  degrees of
@@ -164,9 +172,10 @@ Keyword arguments:
     overhead.
      - `:dense` :  solution vector is an  `nspecies` x `nnodes`  dense matrix
      - `:sparse` :  solution vector is an `nspecies` x `nnodes`  sparse matrix
-- `matrixindextype`: Integer type. Index type for sparse matrices created in the system.
-- `is_linear`: whether the system is linear or not. If it is linear, only one Newton step is used to solve it.
-- `assembly`: either `:cellwise` (default) or `:edgewise`. Determine, how the assembly loop is organized.
+- `is_linear`: if true, solve with one linear Newton step instead of
+  nonlinear iteration.
+- `assembly`: either `:cellwise` (default) or `:edgewise`. This determines
+  how the assembly loop is organized.
    `:cellwise` means that the outer loop goes over grid cells (triangles, tetrahedra), and contributions to
    edge fluxes and node reactions are calculated for each cell. As a consequence, e.g. im 2D for all interior
    edges, flux functions are called twice, once for each adjacent cell. Especially in 3D, this becomes a significant
@@ -197,20 +206,24 @@ Physics keyword arguments:
     It should return in `f[i]` the value of the source term for the i-th equation.
 - `bstorage`: Function.  Boundary storage term: `bstorage(f,u,node)` or `bstorage(f,u,node,data)` 
     Similar to storage, but restricted to the inner or outer boundaries.
-- `generic_operator`: Function.  Generic operator  `generic_operator(f,u,sys)`. 
-    This operator acts on the full solution `u` of a system. Sparsity
-    is detected automatically  unless `generic_operator_sparsity` is given.
--  `generic_operator_sparsity`:  Function defining the sparsity structure of the generic operator.
-    This should return the sparsity pattern of the `generic_operator`.
--  `nparams`: number of parameters the system is depending on, and with respect to which the derivatives
-    need to be obtained
+- `generic_operator`: Function. Generic operator acting on the full solution
+  vector. Its preferred form is `generic_operator(f,u,sys,data)` (the
+  three-argument form is deprecated). Sparsity is detected automatically
+  unless `generic_operator_sparsity` is given.
+- `generic_operator_sparsity`: Function returning the sparsity pattern of
+  `generic_operator`.
+- `nparams`: number of parameters the system depends on, with respect to
+  which derivatives are obtained.
 -  `data`:  User data (parameters).
     This allows to pass various parameters to the callback functions. If `data` is given, all callback functions
     should accept a last `data` argument. Otherwise, no data are passed explicitly, and constitutive callbacks can
     take parameters from the closure where the function is defined.
--  `matrixtype`: :sparse, :tridiagonal, :banded, :auto. Default: :sparse. :auto leads to automatic choice for dense
-    solution storage depending on space dimension and number of species.
+- `matrixtype`: `:sparse`, `:tridiagonal`, `:banded`, or `:auto`. Default:
+  `:sparse`. `:auto` chooses a format from the storage type, space dimension,
+  and number of species when the state is created.
 
+All other keywords are forwarded to [`Physics`](@ref). In particular,
+`bcondition` is accepted as an alias for `breaction`.
 """
 function System(
         grid::ExtendableGrid;
@@ -285,9 +298,9 @@ Create a [3D grid from vectors X,Y,Z ](https://WIAS-PDELib.github.io/ExtendableG
 System(X::AbstractVector, Y::AbstractVector, Z::AbstractVector; kwargs...) = System(simplexgrid(X, Y, Z); kwargs...)
 
 """
-    physics!(system,physics)
+    physics!(system, physics)
 
-Replace System's physics data
+Replace the system's physics record and return the system.
 """
 function physics!(system, physics)
     system.physics = physics
@@ -297,7 +310,12 @@ end
 """
    physics!(system; kwargs...)
 
-Replace System's physics data.
+Build a [`Physics`](@ref) record from keyword arguments and install it in the
+system.
+
+`bcondition` is accepted as an alias for `breaction`. A vector or matrix
+`source` is converted into a nodal source callback indexed by node number.
+The system is returned.
 """
 function physics!(system; kwargs...)
     kwdict = Dict(kwargs)
@@ -324,8 +342,9 @@ end
 
 ##################################################################
 
-# Constant to be used as boundary condition factor
-# to mark Dirichlet boundary conditions.
+# Sentinel boundary factor marking a Dirichlet condition. Rational variants
+# use a smaller exact penalty because 1e30 is not representable as a rational
+# literal of the corresponding type.
 Dirichlet(::Type{Tv}) where {Tv} = 1.0e30
 
 Dirichlet(::Type{Rational{Ti}}) where {Ti} = 1 // 10000
@@ -335,10 +354,13 @@ Dirichlet(::Type{Rational{BigInt}}) = 1 // 10000000000
 #################################################################
 
 """
-    addzrows(matrix,maxrow)
+    addzrows(matrix, maxrow)
 
-Return matrix with number of rows increased to maxrow, and set
-the new elements to zero.
+Return `matrix` with `maxrow` rows, padding with zeros if necessary.
+
+If `matrix` already has at least `maxrow` rows, it is returned unchanged.
+The sparse method reuses the existing column pointers, row indices, and
+nonzero values.
 """
 function addzrows(matrix::Matrix, maxrow)
     nrow, ncol = size(matrix)
@@ -363,10 +385,13 @@ function addzrows(matrix::SparseMatrixCSC, maxrow)
 end
 
 """
-     increase_num_species!(system,maxspec)
+     increase_num_species!(system, maxspec)
 
-Increase number of species in system to maxspec by adding new rows to all  relevant
-matrices.
+Grow species- and boundary-related matrices to accommodate `maxspec`
+species, filling new rows with zeros.
+
+Species must be added before the first solver run; attempting to grow a
+system which already has an assembled matrix is an error.
 """
 function increase_num_species!(system, maxspec)
     if maxspec <= num_species(system)
@@ -390,7 +415,7 @@ end
 is_boundary_species(AbstractSystem, ispec) -> Bool
 ````
 
-Check if species number corresponds to a boundary species.
+Return `true` if species `ispec` is enabled in at least one boundary region.
 """
 function is_boundary_species(system::AbstractSystem, ispec)
     isbspec = false
@@ -408,7 +433,7 @@ end
 is_bulk_species(AbstractSystem, ispec) -> Bool
 ````
 
-Check if species number corresponds to a bulk species.
+Return `true` if species `ispec` is enabled in at least one bulk cell region.
 """
 function is_bulk_species(system::AbstractSystem, ispec)
     isrspec = false
@@ -426,9 +451,11 @@ end
 enable_species!(system,ispec,regions)
 ````
 
-Add species `ispec` to a list of bulk regions. Species numbers for
-bulk and boundary species have to be distinct. 
-Once a species has been added, it cannot be removed.
+Add species `ispec` to the bulk regions listed in `regions`.
+
+Bulk and boundary species must use distinct species numbers. The active
+nodes of the species are marked in `node_dof`. Once a species has been added,
+it cannot be removed.
 """
 function enable_species!(system::AbstractSystem, ispec::Integer, regions::AbstractVector)
     grid = system.grid
@@ -460,9 +487,11 @@ enable_species!(system; kwargs...)
 ````
 
 Keyword arguments:
-- `species`: Integer or vector of integers. Species to be added to the system.
-- `regions`: Vector of integers. Regions, where these species shall be added.If `nothing`, they are added to all species.
-Once a species has been added, it cannot be removed.
+- `species`: species index or vector of indices to add.
+- `regions`: vector of cell regions in which to enable them. If `nothing`,
+  all cell regions are used.
+
+The system is returned. Once a species has been added, it cannot be removed.
 """
 function enable_species!(sys::AbstractSystem; species = nothing, regions = nothing)
     if regions == nothing
@@ -485,9 +514,11 @@ end
 enable_boundary_species!(system,ispec,regions)
 ````
 
-Add species `ispec` to a list of boundary regions. Species numbers for
-bulk and boundary species have to be distinct.
-Once a species has been added, it cannot be removed.
+Add species `ispec` to the boundary regions listed in `bregions`.
+
+Bulk and boundary species must use distinct species numbers. The nodes of
+the selected boundary faces are marked in `node_dof`. Once a species has
+been added, it cannot be removed.
 """
 function enable_boundary_species!(system::AbstractSystem, ispec::Integer, bregions::AbstractVector)
     grid = system.grid
@@ -524,8 +555,12 @@ const sysmutatelock = ReentrantLock()
 """
     _complete!(system)
 
-Update grid and compile species information for system.
-Uses a lock to ensure parallel access.
+Finalize a system before assembly and return the system.
+
+This rebuilds grid-dependent assembly data, checks that at least one species
+is active, determines whether species are homogeneous across nodes, and
+prepares the sparsity pattern of a generic operator if present. The global
+mutation lock makes this safe to call from parallel assembly contexts.
 """
 function _complete!(system::AbstractSystem{Tv, Tc, Ti, Tm}) where {Tv, Tc, Ti, Tm}
     if system.is_complete
@@ -601,8 +636,12 @@ end
 update_grid!(system; grid=system.grid)
 ````
 
-Update grid (e.g. after rescaling of coordinates).
-Uses a lock to ensure parallel access.
+Recompute form factors and assembly topology after the grid has changed, for
+example after scaling coordinates.
+
+The `grid` keyword can replace the system's grid. Outflow-node tables are
+rebuilt from `physics.outflowboundaries`. A global mutation lock is held while
+the assembly data are updated.
 """
 function update_grid!(system::AbstractSystem; grid = system.grid)
     lock(sysmutatelock)
@@ -632,9 +671,12 @@ end
 
 
 """
-    update_grid_cellwise!(system)
+    update_grid_cellwise!(system, grid)
 
-Update cellwise assembly data for new grid
+Recompute the cellwise bulk and boundary assembly data for `grid`.
+
+This fills the local node and edge form factors for every cell and boundary
+face. The resulting `CellwiseAssemblyData` are stored in the system.
 """
 function update_grid_cellwise!(system::AbstractSystem{Tv, Tc, Ti, Tm}, grid) where {Tv, Tc, Ti, Tm}
     geom = grid[CellGeometries][1]
@@ -683,9 +725,13 @@ function update_grid_cellwise!(system::AbstractSystem{Tv, Tc, Ti, Tm}, grid) whe
 end
 
 """
-    update_grid_edgewise!(system)
+    update_grid_edgewise!(system, grid)
 
-Update edgewise assembly data for new grid
+Recompute the edgewise bulk assembly data for `grid`.
+
+Cell-local form factors are accumulated into region-by-node and region-by-edge
+sparse matrices so each global edge can be assembled once per adjacent region.
+Boundary form factors are stored as cellwise boundary assembly data.
 """
 function update_grid_edgewise!(system::AbstractSystem{Tv, Tc, Ti, Tm}, grid) where {Tv, Tc, Ti, Tm}
     geom = grid[CellGeometries][1]
@@ -777,30 +823,33 @@ Check if species is defined in region.
 isregionspecies(system::AbstractSystem, ispec, ireg) = system.region_species[ispec, ireg] > 0
 
 """
-    getnodedof(system,ispec,inode)
+    getnodedof(system, ispec, inode)
 
-Get active or dummy degree of freedom associated with node and species
+Return the global degree-of-freedom number for species `ispec` at node
+`inode`, or `0` if the species is inactive there.
 """
 function getnodedof end
 
 """
     firstnodedof(system, inode)
 
-Get first degree of freedom associated with node.
+Return the first global degree-of-freedom number associated with node
+`inode` in the system's DOF ordering.
 """
 function firstnodedof end
 
 """
     lastnodedof(system, inode)
 
-Get last  degree of freedom associated with node.
+Return the last global degree-of-freedom number associated with node
+`inode` in the system's DOF ordering.
 """
 function lastnodedof end
 
 """
-    getspecies(system,idof)
+    getspecies(system, idof)
 
-Get species associated to degree of freedom
+Return the species number associated with global degree of freedom `idof`.
 """
 function getspecies end
 
@@ -827,7 +876,8 @@ end
 """
 $(SIGNATURES)
 
-Number of species in system
+Return the number of species slots in the system, i.e. the first dimension of
+its solution arrays.
 """
 num_species(system::AbstractSystem) = size(system.node_dof, 1)
 
@@ -835,7 +885,7 @@ num_species(system::AbstractSystem) = size(system.node_dof, 1)
 """
 $(SIGNATURES)
 
-Retrieve user data record.
+Return the user data stored in `system.physics`.
 """
 data(system::AbstractSystem) = system.physics.data
 
@@ -857,15 +907,13 @@ function boundary_dirichlet!(system::AbstractSystem{Tv}, ispec, ibc, v) where {T
 end
 
 """
-      boundary_dirichlet!(system; kwargs...)
+      boundary_dirichlet!(system; species=1, region=1, value=0)
 
-Keyword argument version:
-- `species`: species number
-- `region`: region number
-- `value`: value
+Keyword-argument version of the system-level Dirichlet setter.
 
-!!! info  
-    Starting with version 0.14, it is preferable to define boundary conditions within the `bcondition` physics callback
+!!! info
+    Starting with version 0.14, it is preferable to define boundary conditions
+    within the `bcondition` physics callback.
 """
 function boundary_dirichlet!(system::AbstractSystem; species = 1, region = 1, value = 0)
     return boundary_dirichlet!(system, species, region, value)
@@ -889,13 +937,13 @@ function boundary_neumann!(system::AbstractSystem, ispec, ibc, v)
 end
 
 """
-      boundary_neumann!(system; kwargs...)
-Keyword argument version:
-- `species`: species number
-- `region`: region number
-- `value`: value
-!!! info  
-    Starting with version 0.14, it is preferable to define boundary conditions within the `bcondition` physics callback
+      boundary_neumann!(system; species=0, region=0, value=0)
+
+Keyword-argument version of the system-level Neumann setter.
+
+!!! info
+    Starting with version 0.14, it is preferable to define boundary conditions
+    within the `bcondition` physics callback.
 """
 boundary_neumann!(system::AbstractSystem; species = 0, region = 0, value = 0) = boundary_neumann!(system, species, region, value)
 
@@ -918,14 +966,13 @@ function boundary_robin!(system::AbstractSystem, ispec, ibc, α, v)
 end
 
 """
-      boundary_robin!(system; kwargs...)
-Keyword argument version:
-- `species`: species number
-- `region`: region number
-- `factor`: factor
-- `value`: value
-!!! info  
-    Starting with version 0.14, it is preferable to define boundary conditions within the `bcondition` physics callback
+      boundary_robin!(system; species=0, region=0, factor=0, value=0)
+
+Keyword-argument version of the system-level Robin setter.
+
+!!! info
+    Starting with version 0.14, it is preferable to define boundary conditions
+    within the `bcondition` physics callback.
 """
 function boundary_robin!(system::AbstractSystem; species = 0, region = 0, factor = 0, value = 0)
     return boundary_robin!(system, species, region, factor, value)
@@ -940,9 +987,17 @@ Number of species (size of first dimension) of solution array.
 """
 num_species(a::AbstractArray) = size(a, 1)
 
-#
-# Initialize Dirichlet BC
-#
+"""
+    _initialize_dirichlet!(U, system, data; time=0, λ=0, params=Float64[])
+
+Initialize Dirichlet degrees of freedom in `U` from the boundary physics.
+
+For every boundary node, the boundary reaction callback is evaluated with a
+fresh `dirichlet_value` cache. Any values it records through
+`boundary_dirichlet!` are written into `U`; legacy boundary arrays are then
+applied as a fallback. `time`, `λ`, and `params` are forwarded in the callback
+work vector.
+"""
 function _initialize_dirichlet!(
         U::AbstractMatrix,
         system::AbstractSystem{Tv, Tc, Ti, Tm},
@@ -1012,6 +1067,10 @@ function _eval_and_assemble_inactive_species(system::DenseSystem, matrix, U, Uol
     if system.species_homogeneous
         return
     end
+    # Dense solution arrays contain entries for species which are not active
+    # at every node. Give those entries the dummy equation U = Uold and a
+    # unit diagonal so they neither affect active equations nor make the
+    # Jacobian singular.
     for inode in 1:size(system.node_dof, 2)
         for ispec in 1:size(system.node_dof, 1)
             if !isnodespecies(system, ispec, inode)
@@ -1030,6 +1089,8 @@ function _initialize_inactive_dof!(U::DenseSolutionArray, system::DenseSystem)
     if system.species_homogeneous
         return
     end
+    # Sparse storage has no entries for inactive species. Dense storage does,
+    # so keep those dummy entries at a deterministic zero value.
     for inode in 1:size(system.node_dof, 2)
         for ispec in 1:size(system.node_dof, 1)
             if !isnodespecies(system, ispec, inode)
@@ -1054,7 +1115,11 @@ has_generic_operator_sparsity(sys::AbstractSystem) = sys.physics.generic_operato
 """
 $(SIGNATURES)
 
-Number of degrees of freedom for system.
+Return the number of degrees of freedom in the system.
+
+For dense systems this includes all `nspec × nnodes` entries; for sparse
+systems it counts only active degrees of freedom. Methods also exist for
+solution arrays.
 """
 function num_dof(system::AbstractSystem) end
 
@@ -1069,27 +1134,32 @@ num_dof(a::SparseSolutionArray) = nnz(a.u)
 """
 $(SIGNATURES)
 
-Detect if array fits to the system.
+Return whether `u` is a solution array with the storage type and shape
+required by `sys`.
 """
 isunknownsof(u::Any, sys::AbstractSystem) = false
 isunknownsof(u::DenseSolutionArray, sys::DenseSystem) = size(u) == size(sys.node_dof)
 isunknownsof(u::SparseSolutionArray, sys::SparseSystem) = size(u) == size(sys.node_dof)
 
 """
-    unknowns(system; inival=0, inifunc = nothing)
+    unknowns(system; inival=0, inifunc=nothing)
 
-Create a solution vector for system.
-`inival` can be  specified as `undef`. `inifunc` should have the same signature
-as a source term.
+Create a solution array for `system`, using the system's value type.
+
+`inival` may be a scalar fill value or `undef` to leave entries
+uninitialized. Dense systems additionally accept an `nspec × nnodes` matrix.
+If `inifunc` is given, it must have the source-callback signature and is
+applied node by node to initialize the values.
 """
 unknowns(system::AbstractSystem{Tv}; inival = zero(Tv), inifunc = nothing) where {Tv} = unknowns(Tv, system; inival, inifunc)
 
 """
-    unknowns(Tu, system; inival=0, inifunc = nothing)
+    unknowns(Tu, system; inival=0, inifunc=nothing)
 
-Create a solution vector for system with elements of type `Tu`.
-`inival` can be  specified as `undef`. `inifunc` should have the same signature
-as a source term.
+Create a solution array with element type `Tu`.
+
+The storage type is determined by `system`: dense systems produce a
+`DenseSolutionArray` and sparse systems a `SparseSolutionArray`.
 """
 function unknowns(Tu::Type, system::AbstractSystem; inival = zero(Tu), inifunc = nothing) end
 
@@ -1117,16 +1187,17 @@ end
 """
     $(TYPEDEF)
 
-Equationwise partitioning mode.
+Partitioning mode which groups degrees of freedom by species/equation.
 """
 struct Equationwise end
 
 """
     partitioning(system, mode)
 
-Calculate partitioning of system unknowns to be used in block preconditioners.
-Possible modes:
-- [`Equationwise`](@ref)()
+Calculate a partition of the system's degree-of-freedom indices for use in
+block preconditioners.
+
+With [`Equationwise`](@ref), one index vector is returned per species.
 """
 function partitioning(system::DenseSystem, ::Equationwise)
     len = length(system.node_dof)
@@ -1192,8 +1263,10 @@ end
 """
 $(SIGNATURES)
 
-Create a solution vector for system using the callback `inifunc` which has the same
-signature as a source term.
+Create a solution array initialized by the node callback `inifunc`.
+
+`inifunc` has the source-callback signature and must write into the node
+unknown view it receives.
 """
 function Base.map(inifunc::TF, sys::System) where {TF <: Function}
     return unknowns(sys; inifunc)
@@ -1202,7 +1275,7 @@ end
 """
 $(SIGNATURES)
 
-Create a solution vector for system using a constant initial value
+Create a solution array filled with the constant value `inival`.
 """
 function Base.map(inival::TI, sys::System) where {TI <: Number}
     return unknowns(sys; inival)
@@ -1211,7 +1284,11 @@ end
 """
 $(SIGNATURES)
 
-Map `inifunc` onto solution array `U`
+Apply the node callback `inifunc` to the existing solution array `U` and
+return `U`.
+
+The callback receives a writable view of the node's unknown values and must
+modify that view in place.
 """
 function Base.map!(
         inifunc::TF,
@@ -1246,7 +1323,13 @@ end
 """
 $(SIGNATURES)
 
-Reshape vector to fit as solution to system.
+Reshape a degree-of-freedom vector into the solution-array storage type of
+`system`.
+
+The vector uses the system's DOF ordering. For dense systems, species vary
+fastest within each node. Existing `DenseSolutionArray` and
+`SparseSolutionArray` inputs are returned unchanged for their matching system
+type.
 """
 function Base.reshape(v::AbstractVector, system::AbstractSystem) end
 

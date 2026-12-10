@@ -1,4 +1,16 @@
 # Changes
+## Unreleased
+   - Improved source docstrings throughout the package and added focused
+     implementation comments for assembly, solver control, geometry handling,
+     solution storage, postprocessing, and the SciML interface.
+   - Fixed several inconsistencies uncovered while documenting: keyword
+     forwarding in `plothistory(sys,tsol)`, time-indexed SciML reshaping,
+     honoring of the `SystemState` `matrixtype` keyword, boundary-edge
+     residual assembly, time-step-based factorization reuse, time-dependent
+     caching in the SciML interface, fresh work-array/parameter allocation in
+     `similar(::SystemState)`, and partition assignment for boundary-edge
+     callback objects.
+
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that
      creation of some adjacencies could rearrange BFaceNodes. 
