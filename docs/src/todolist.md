@@ -17,7 +17,7 @@ their own section and are not all equally urgent.
 
 ## P1 — Numerical correctness and robustness
 
-- [x] **C01 — Correct the edge-reaction Jacobian signs.** **Reproduced.**
+- [x] **C01 — Correct the edge-reaction Jacobian signs.** **Solved.**
   `src/vfvm_assembly.jl:191–213`: the residual adds the edge reaction with the
   same sign at both endpoints, but two Jacobian blocks have negative signs.
   On one unit-length edge, `f[1] = u[1,1] + 2u[1,2]` gives the assembled matrix
@@ -27,7 +27,7 @@ their own section and are not all equally urgent.
   Fixed 2026-12-10; regression test: `test/test_todolist.jl`, `test_c01`.
 
 - [x] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
-  **Reproduced.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`
+  **Solved.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`
   copies into the entire unknown-plus-parameter buffer, unlike the bulk path.
   Two species plus one parameter throw `DimensionMismatch`; one species silently
   broadcasts its old value over the parameter. With `bstorage = p*u`, `U=UOld=1`,
@@ -35,14 +35,16 @@ their own section and are not all equally urgent.
   Copy only `UKOld[1:nspecies]` and test both layouts.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c02`.
 
-- [ ] **C03 — Make parameter derivatives agree with the assembled residual.**
-  **Reproduced / inspection.** `src/vfvm_assembly.jl:108–111,280–287,413–415`:
+- [x] **C03 — Make parameter derivatives agree with the assembled residual.**
+  **Solved.** `src/vfvm_assembly.jl:108–111,280–287,413–415`:
   storage derivatives include `∂S(U,p)/∂p` but omit
   `-∂S(UOld,p)/∂p`. For bulk storage `S=p*u` on one unit edge, `U=3`,
   `UOld=2`, and `tstep=1`, each endpoint derivative is `1.5` rather than `0.5`.
   Separately, the second-endpoint outflow parameter contribution uses `+=`,
   while that endpoint's residual uses a minus sign. Add finite-difference checks
   of `state.dudp` for bulk/boundary storage and both outflow orientations.
+  Fixed 2026-12-11; regression tests: `test/test_todolist.jl`,
+  `test_c03_storage` and `test_c03_outflow`.
 
 - [ ] **C04 — Clip the first step of every target interval.** **Reproduced.**
   `src/vfvm_solver.jl:399–417,531–558`: clipping occurs only after an accepted

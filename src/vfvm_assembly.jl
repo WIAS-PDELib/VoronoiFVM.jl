@@ -35,13 +35,15 @@ end
 
 zero!(m::AbstractMatrix{T}) where {T} = m .= zero(T)
 
+# Specialize node assembly on parameter presence to keep evaluator/closure types concrete.
 function assemble_nodes(
         system::AbstractSystem{Tv, Tc, Ti, Tm}, matrix, dudp, time, tstepinv, λ, data,
         params::AbstractVector{Tp}, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv}
-    ) where {Tv, Tc, Ti, Tm, Tp}
+        F::AbstractMatrix{Tv},
+        ::Val{HasParams} = Val(system.num_parameters > 0)
+    ) where {Tv, Tc, Ti, Tm, Tp, HasParams}
     physics = system.physics
     nspecies::Int = num_species(system)
     nparams::Int = system.num_parameters
@@ -62,7 +64,12 @@ function assemble_nodes(
     src_evaluator = ResEvaluator(physics, data, :source, UK, node, nspecies)
     rea_evaluator = ResJacEvaluator(physics, data, :reaction, UK, node, nspecies)
     stor_evaluator = ResJacEvaluator(physics, data, :storage, UK, node, nspecies)
-    oldstor_evaluator = ResEvaluator(physics, data, :storage, UK, node, nspecies)
+    # Old storage also contributes parameter derivatives, but not solution derivatives.
+    oldstor_evaluator = if HasParams
+        ResJacEvaluator(physics, data, :storage, UKOld, node, nspecies)
+    else
+        ResEvaluator(physics, data, :storage, UKOld, node, nspecies)
+    end
 
     ncalloc::Int = @allocations for item in nodebatch(system.assembly_data, part)
         for inode in noderange(system.assembly_data, item)
@@ -83,6 +90,7 @@ function assemble_nodes(
 
             evaluate!(oldstor_evaluator, UKOld)
             oldstor = res(oldstor_evaluator)
+            jac_oldstor = HasParams ? jac(oldstor_evaluator) : nothing
 
             @inline function asm_res(idof, ispec)
                 _add(
@@ -107,8 +115,10 @@ function assemble_nodes(
 
             @inline function asm_param(icell, ispec, iparam)
                 jparam = nspecies + iparam
-                dudp[iparam][ispec, icell] += (jac_react[ispec, jparam] + jac_stor[ispec, jparam] * tstepinv) *
-                    node.fac
+                dudp[iparam][ispec, icell] += (
+                    jac_react[ispec, jparam] +
+                        (jac_stor[ispec, jparam] - jac_oldstor[ispec, jparam]) * tstepinv
+                ) * node.fac
             end
 
             assemble_res_jac(node, system, asm_res, asm_jac, asm_param)
@@ -283,7 +293,7 @@ function assemble_edges(
                         dudp[iparam][ispec, idofK] += edge.fac * jac_outflow[ispec, jparam]
                     end
                     if isoutflownode(edge, 2)
-                        dudp[iparam][ispec, idofL] += edge.fac * jac_outflow[ispec, jparam]
+                        dudp[iparam][ispec, idofL] -= edge.fac * jac_outflow[ispec, jparam]
                     end
                 end
 
@@ -304,8 +314,9 @@ function assemble_bnodes(
         system::AbstractSystem{Tv, Tc, Ti, Tm}, matrix, dudp, time, tstepinv, λ, data, params, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv}
-    ) where {Tv, Tc, Ti, Tm}
+        F::AbstractMatrix{Tv},
+        ::Val{HasParams} = Val(system.num_parameters > 0)
+    ) where {Tv, Tc, Ti, Tm, HasParams}
     physics = system.physics
     nspecies::Int = num_species(system)
     nparams::Int = system.num_parameters
@@ -325,7 +336,11 @@ function assemble_bnodes(
     bsrc_evaluator = ResEvaluator(physics, data, :bsource, UK, bnode, nspecies)
     brea_evaluator = ResJacEvaluator(physics, data, :breaction, UK, bnode, nspecies)
     bstor_evaluator = ResJacEvaluator(physics, data, :bstorage, UK, bnode, nspecies)
-    oldbstor_evaluator = ResEvaluator(physics, data, :bstorage, UK, bnode, nspecies)
+    oldbstor_evaluator = if HasParams
+        ResJacEvaluator(physics, data, :bstorage, UKOld, bnode, nspecies)
+    else
+        ResEvaluator(physics, data, :bstorage, UKOld, bnode, nspecies)
+    end
 
     nballoc::Int = @allocations for item in nodebatch(system.boundary_assembly_data, part)
         for ibnode in noderange(system.boundary_assembly_data, item)
@@ -393,6 +408,7 @@ function assemble_bnodes(
                 @views UKOld[1:nspecies] .= UOld[:, bnode.index]
                 evaluate!(oldbstor_evaluator, UKOld)
                 oldbstor = res(oldbstor_evaluator)
+                jac_oldbstor = HasParams ? jac(oldbstor_evaluator) : nothing
 
                 asm_res2(idof, ispec) = _add(
                     F,
@@ -411,7 +427,9 @@ function assemble_bnodes(
                 end
 
                 function asm_param2(idof, ispec, iparam)
-                    dudp[iparam][ispec, idof] += jac_bstor[ispec, nspecies + iparam] * bnode.fac * tstepinv
+                    jparam = nspecies + iparam
+                    dudp[iparam][ispec, idof] += (jac_bstor[ispec, jparam] - jac_oldbstor[ispec, jparam]) *
+                        bnode.fac * tstepinv
                 end
 
                 assemble_res_jac(bnode, system, asm_res2, asm_jac2, asm_param2)
