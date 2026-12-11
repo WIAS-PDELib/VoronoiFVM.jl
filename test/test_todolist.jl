@@ -420,6 +420,91 @@ function test_c08()
     return nothing
 end
 
+function test_c09()
+    function flux!(f, u, edge, data)
+        f[1] = u[1, 1] - u[1, 2]
+        return nothing
+    end
+    function reaction!(f, u, node, data)
+        f[1] = (1 + 10 * node[1]) * u[1]
+        return nothing
+    end
+    function caught_exception(f)
+        return redirect_stdout(devnull) do
+            try
+                f()
+                nothing
+            catch err
+                err isa InterruptException && rethrow()
+                err
+            end
+        end
+    end
+    for unknown_storage in (:dense, :sparse), is_linear in (false, true),
+            handle_exceptions in (false, true)
+        sys = VoronoiFVM.System(
+            [0.0, 0.5, 1.0]; species = [1], unknown_storage, is_linear,
+            flux = flux!, reaction = reaction!
+        )
+        state = VoronoiFVM.SystemState(sys)
+        VoronoiFVM.evaluate_residual_and_jacobian!(state, unknowns(sys; inival = 1.0))
+        rhs = copy(VoronoiFVM.dofs(state.residual))
+        problem = VoronoiFVM.LinearSolve.LinearProblem(VoronoiFVM.canonical_matrix(state.matrix), rhs)
+        method = VoronoiFVM.LinearSolve.KrylovJL_GMRES()
+        failed = VoronoiFVM.LinearSolve.solve(
+            problem, method; maxiters = 1, abstol = 0.0, reltol = 1.0e-14, verbose = false
+        )
+        @test failed.retcode == VoronoiFVM.SciMLBase.ReturnCode.MaxIters
+        @test !VoronoiFVM.SciMLBase.successful_retcode(failed)
+        control = SolverControl(;
+            verbose = "", handle_exceptions, method_linear = method, maxiters = 2,
+            maxiters_linear = 1, abstol_linear = 0.0, reltol_linear = 1.0e-14
+        )
+        update = fill(1234.0, num_dof(sys))
+        err = caught_exception() do
+            VoronoiFVM._solve_linear!(
+                update, state, NewtonSolverHistory(), control, method,
+                state.matrix, rhs, false
+            )
+        end
+        @test err isa (handle_exceptions ? VoronoiFVM.LinearSolverError : ErrorException)
+        if !handle_exceptions
+            @test err isa Exception && occursin("MaxIters", sprint(showerror, err))
+        end
+        @test all(==(1234.0), update)
+        state = VoronoiFVM.SystemState(sys)
+        VoronoiFVM.dofs(state.update) .= 1234.0
+        err = caught_exception() do
+            solve!(state; inival = 1.0, control)
+        end
+        @test err isa (handle_exceptions ? VoronoiFVM.LinearSolverError : ErrorException)
+        @test all(==(1234.0), VoronoiFVM.dofs(state.update))
+    end
+    for unknown_storage in (:dense, :sparse), is_linear in (false, true),
+            method in (
+                VoronoiFVM.LinearSolve.KrylovJL_GMRES(),
+                VoronoiFVM.LinearSolve.UMFPACKFactorization(),
+                VoronoiFVM.LinearSolve.SparspakFactorization(),
+            )
+        sys = VoronoiFVM.System(
+            [0.0, 0.5, 1.0]; species = [1], unknown_storage, is_linear,
+            flux = flux!, reaction = reaction!
+        )
+        state = VoronoiFVM.SystemState(sys)
+        for inival in (1.0, 2.0)
+            u = solve!(
+                state; inival, verbose = "", method_linear = method, maxiters_linear = 10,
+                abstol_linear = 1.0e-12, reltol_linear = 1.0e-12
+            )
+            @test all(x -> abs(x) < 1.0e-10, VoronoiFVM.dofs(u))
+            result = VoronoiFVM.LinearSolve.solve!(state.linear_cache)
+            @test VoronoiFVM.SciMLBase.successful_retcode(result) ||
+                result.retcode == VoronoiFVM.SciMLBase.ReturnCode.Default
+        end
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -450,6 +535,9 @@ function runtests()
     end
     @testset "C08: nonsymmetric impedance storage" begin
         test_c08()
+    end
+    @testset "C09: linear-solver return codes" begin
+        test_c09()
     end
     return true
 end

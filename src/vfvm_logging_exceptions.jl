@@ -22,7 +22,9 @@ struct AssemblyError <: Exception end
 """
 $(TYPEDEF)
 
-Exception thrown when factorization of the assembled Jacobian fails.
+Exception thrown when solving the assembled linear system fails.
+
+This includes factorization errors and linear-solver failure return codes.
 """
 struct LinearSolverError <: Exception end
 

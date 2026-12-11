@@ -93,13 +93,17 @@ their own section and are not all equally urgent.
   nonsymmetric cross-species storage, including repeated frequencies.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c08`.
 
-- [ ] **C09 — Check the linear solver's return code.** **Reproduced.**
+- [x] **C09 — Check the linear solver's return code.** **Solved.**
   `src/vfvm_linsolve.jl:55–61`: any nonthrowing result is copied into the Newton
   update, even if the solver reports failure. A three-node linear problem with
   `KrylovJL_GMRES`, `maxiters_linear=1`, and a tight tolerance returned a
   non-solution as successful while LinearSolve reported `ReturnCode.MaxIters`.
   Check success before accepting `sol.u`; test nonconvergence and ensure that
   `is_linear=true` cannot bypass the failure.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c09`.
+  Unspecified (`Default`) statuses remain compatible with direct solvers.
+  The mixture example uses fully coupled direct preconditioning for BiCGStab
+  and a larger linear iteration budget instead of accepting failed iterations.
 
 - [ ] **C10 — Pass SciML callbacks as a keyword.** **Reproduced.**
   `src/vfvm_diffeq_interface.jl:186–193`: the fifth positional argument of
