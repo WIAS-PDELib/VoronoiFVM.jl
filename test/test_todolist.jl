@@ -377,6 +377,49 @@ function test_c07()
     return nothing
 end
 
+function test_c08()
+    function storage!(f, u, node, data)
+        f[1] = u[1] + 2 * u[2]
+        f[2] = 3 * u[2]
+        return nothing
+    end
+    function reaction!(f, u, node, data)
+        f[1] = 4 * u[1]
+        f[2] = 5 * u[2]
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 0.25, 1.0]; species = [1, 2], assembly, unknown_storage,
+            storage = storage!, reaction = reaction!
+        )
+        impedance_system = VoronoiFVM.ImpedanceSystem(sys, unknowns(sys))
+        mass = zeros(6, 6)
+        for (i, volume) in enumerate((0.125, 0.5, 0.375))
+            indices = (2 * i - 1):(2 * i)
+            mass[indices, indices] .= volume .* [1 2; 0 3]
+        end
+        @test Matrix(impedance_system.storderiv) ≈ mass
+        stationary = Matrix(impedance_system.matrix)
+        rowindices = copy(impedance_system.matrix.rowval)
+        colpointers = copy(impedance_system.matrix.colptr)
+        rhs = Float64.(1:6)
+        VoronoiFVM.dofs(impedance_system.F) .= rhs
+        u = unknowns(impedance_system)
+        for frequency in (0.0, 0.5, 2.0, 0.5, 0.0)
+            expected = stationary + im * frequency * mass
+            expected_solution = expected \ rhs
+            solve!(u, impedance_system, frequency)
+            @test Matrix(impedance_system.matrix) ≈ expected
+            @test VoronoiFVM.dofs(u) ≈ expected_solution
+            @test expected * VoronoiFVM.dofs(u) ≈ rhs
+            @test impedance_system.matrix.rowval == rowindices
+            @test impedance_system.matrix.colptr == colpointers
+        end
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -404,6 +447,9 @@ function runtests()
     end
     @testset "C07: impedance storage linearization" begin
         test_c07()
+    end
+    @testset "C08: nonsymmetric impedance storage" begin
+        test_c08()
     end
     return true
 end

@@ -244,7 +244,7 @@ function CommonSolve.solve!(UZ::AbstractMatrix{Complex{Tv}}, impedance_system::I
     for i in 1:(length(colptr) - 1)
         for k in colptr[i]:(colptr[i + 1] - 1)
             j = rowval[k]
-            updateindex!(matrix, +, inzval[k] * iω, i, j)
+            updateindex!(matrix, +, inzval[k] * iω, j, i)
         end
     end
 

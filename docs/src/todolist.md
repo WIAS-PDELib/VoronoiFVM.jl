@@ -85,12 +85,13 @@ their own section and are not all equally urgent.
   required, and test nonlinear and region-dependent storage.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c07`.
 
-- [ ] **C08 — Do not transpose the impedance storage contribution.**
-  **Reproduced.** `src/vfvm_impedance.jl:236–244`: CSC column `i`, row
+- [x] **C08 — Do not transpose the impedance storage contribution.**
+  **Solved.** `src/vfvm_impedance.jl:236–244`: CSC column `i`, row
   `rowval[k]` is inserted at `(i,j)` instead of `(j,i)`.
   For storage Jacobian `[1 2; 3 4]`, the imaginary block becomes its transpose
   times the node volume. Test the assembled matrix and harmonic solution with
   nonsymmetric cross-species storage, including repeated frequencies.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c08`.
 
 - [ ] **C09 — Check the linear solver's return code.** **Reproduced.**
   `src/vfvm_linsolve.jl:55–61`: any nonthrowing result is copied into the Newton
