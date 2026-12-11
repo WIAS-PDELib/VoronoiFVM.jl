@@ -74,8 +74,8 @@ their own section and are not all equally urgent.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c06`.
   Sampling is restricted to completed target intervals.
 
-- [ ] **C07 — Evaluate impedance storage at the steady state with the correct
-  geometry.** **Reproduced.** `src/vfvm_impedance.jl:112–114,126–147`:
+- [x] **C07 — Evaluate impedance storage at the steady state with the correct
+  geometry.** **Solved.** `src/vfvm_impedance.jl:112–114,126–147`:
   bulk storage is differentiated using an uninitialized `UK`, never filled from
   `U0`. For `S=(u-3)^2`, `U0=3`, the correct storage Jacobian is zero; a small
   run produced diagonal entries `-3`. The boundary evaluator is also constructed
@@ -83,6 +83,7 @@ their own section and are not all equally urgent.
   boundary-region-dependent storage sees the wrong geometry.
   Initialize both evaluators' inputs from `U0`, include parameter values where
   required, and test nonlinear and region-dependent storage.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c07`.
 
 - [ ] **C08 — Do not transpose the impedance storage contribution.**
   **Reproduced.** `src/vfvm_impedance.jl:236–244`: CSC column `i`, row

@@ -320,6 +320,63 @@ function test_c16()
     return nothing
 end
 
+function test_c07()
+    coefficient(u) = isempty(parameters(u)) ? 1.0 : parameters(u)[1]
+    function storage!(f, u, node, data)
+        p = coefficient(u)
+        f[1] = p * u[1]^2 + u[2]
+        f[2] = 3 * u[1] + p * u[2]^2
+        return nothing
+    end
+    function bstorage!(f, u, node::VoronoiFVM.BNode, data)
+        p = coefficient(u)
+        f[1] = node.region * (p * u[1]^2 + 2 * u[2])
+        f[2] = node.region * (3 * u[1] + u[2]^2)
+        return nothing
+    end
+    values = [1.0 2.0 4.0; 3.0 5.0 7.0]
+    volumes = [0.125, 0.5, 0.375]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            parameterized in (false, true), boundary in (false, true)
+        p = parameterized ? 2.5 : 1.0
+        sys = VoronoiFVM.System(
+            [0.0, 0.25, 1.0]; species = [1, 2], assembly, unknown_storage,
+            nparams = parameterized ? 1 : 0, reaction = (f, u, node, data) -> (f .= u),
+            storage = storage!, bstorage = boundary ? bstorage! : VoronoiFVM.nofunc
+        )
+        u = unknowns(sys)
+        u .= values
+        expected = zeros(6, 6)
+        for i in 1:3
+            indices = (2 * i - 1):(2 * i)
+            expected[indices, indices] .= volumes[i] .* [
+                2 * p * values[1, i] 1
+                3 2 * p * values[2, i]
+            ]
+            if boundary && i != 2
+                region = i == 1 ? 1 : 2
+                expected[indices, indices] .+= region .* [
+                    2 * p * values[1, i] 2
+                    3 2 * values[2, i]
+                ]
+            end
+        end
+        for _ in 1:2
+            @test Matrix(VoronoiFVM.ImpedanceSystem(sys, u; λ0 = p).storderiv) ≈ expected
+        end
+        @test u == values
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], assembly, unknown_storage,
+            storage = (f, u, node, data) -> (f[1] = (u[1] - 3)^2)
+        )
+        u = unknowns(sys; inival = 3.0)
+        @test all(iszero, VoronoiFVM.ImpedanceSystem(sys, u).storderiv)
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -344,6 +401,9 @@ function runtests()
     end
     @testset "C16: initialization context and initial snapshots" begin
         test_c16()
+    end
+    @testset "C07: impedance storage linearization" begin
+        test_c07()
     end
     return true
 end

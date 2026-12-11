@@ -109,9 +109,12 @@ function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix;
     bnode = BNode(system)
     nspecies = num_species(system)
 
-    UK = Array{Tv, 1}(undef, nspecies)
+    UK = Array{Tv, 1}(undef, nspecies + system.num_parameters)
+    if system.num_parameters > 0
+        UK[(nspecies + 1):end] .= params
+    end
     stor_eval = ResJacEvaluator(physics, data, :storage, UK, node, nspecies)
-    bstor_eval = ResJacEvaluator(physics, data, :bstorage, UK, node, nspecies)
+    bstor_eval = ResJacEvaluator(physics, data, :bstorage, UK, bnode, nspecies)
 
     F .= 0.0
     if system.num_parameters > 0
@@ -126,6 +129,7 @@ function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix;
     for item in nodebatch(system.assembly_data)
         for inode in noderange(system.assembly_data, item)
             _fill!(node, system.assembly_data, inode, item)
+            @views UK[1:nspecies] .= U0[:, node.index]
             evaluate!(stor_eval, UK)
             jac_stor = jac(stor_eval)
             # Sort it into storderiv matrix.
@@ -138,11 +142,11 @@ function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix;
 
     # Boundary face loop for building up storage derivative
     # and right hand side contribution from boundary condition
-    if isdefined(physics, :bstorage) # should involve only bspecies
+    if isnontrivial(bstor_eval)
         for item in nodebatch(system.boundary_assembly_data)
             for ibnode in noderange(system.boundary_assembly_data, item)
                 _fill!(bnode, system.boundary_assembly_data, ibnode, item)
-                @views UK[1:nspecies] = U0[:, bnode.index]
+                @views UK[1:nspecies] .= U0[:, bnode.index]
                 # Evaluate & differentiate storage term
                 evaluate!(bstor_eval, UK)
                 jac_bstor = jac(bstor_eval)
