@@ -18,6 +18,7 @@
 - 2026-12-11: Corrected storage and outflow parameter derivatives (C03).
 - 2026-12-11: Clipped time/embedding steps to target intervals and maximum sizes (C04).
 - 2026-12-11: Corrected stored and sampled evolution timestamps (C05).
+- 2026-12-11: Kept failed evolution trials out of partial output and sampling (C06).
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that

@@ -222,7 +222,7 @@ Base.@kwdef mutable struct SolverControl
     """
     Accept the first step at `Δt_min`/`Δp_min` even if the update-size
     rejection criterion would reject it, provided the nonlinear solve itself
-    converged.
+    converged. This also applies to a shorter first step clipped to a target.
     """
     force_first_step::Bool = false
 
@@ -236,8 +236,7 @@ Base.@kwdef mutable struct SolverControl
     Handle exceptions during transient solver and parameter embedding. 
     If `true`, exceptions in Newton solves are caught, the embedding resp. time step is lowered, 
     and solution is retried. Moreover, if embedding or time stepping fails (e.g. due to reaching
-    minimal step size), a warning is issued, and a solution is returned with all steps calculated
-    so far.
+    minimal step size), a warning is issued, and only accepted steps are returned.
 
     Otherwise (by default) errors are thrown.
     """
@@ -245,7 +244,8 @@ Base.@kwdef mutable struct SolverControl
 
     """
     If true, store every accepted time/embedding step. If false, store only
-    one result per target interval in `times`/`embed`.
+    one result per target interval in `times`/`embed`, plus the last accepted
+    state if an interval ends prematurely after making progress.
     """
     store_all::Bool = true
 
@@ -280,7 +280,8 @@ Base.@kwdef mutable struct SolverControl
     post::Function = function (sol, oldsol, t, Δt) end
 
     """
-    Function `sample(sol,t)` to be called for each `t in times[2:end]`
+    Function `sample(sol,t)` called after reaching each target in `times[2:end]`
+    (or `embed[2:end]`), but not for an incomplete interval.
     """
     sample::Function = function (sol, t) end
 

@@ -202,6 +202,65 @@ function test_c05()
     return nothing
 end
 
+function test_c06()
+    for unknown_storage in (:dense, :sparse), transient in (true, false),
+            store_all in (false, true), failure in (:rejection, :exception),
+            phase in (:first, :partial, :after_target)
+        limit = phase == :first ? 0.0 : 0.15
+        targets = phase == :first ? [0.0, 0.05] :
+            phase == :partial ? [0.0, 0.3] : [0.0, 0.1, 0.3]
+        sample_times = Float64[]
+        accepted_times = Float64[]
+        control = SolverControl(;
+            verbose = "", store_all, handle_exceptions = true, log = true,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            delta = (sys, u, uold, t, dt) -> failure == :rejection && t > limit ? 1.0 : 0.0,
+            pre = function (u, t)
+                if failure == :exception && t > limit
+                    u .= 1234.0
+                    error("intentional trial failure")
+                end
+                return nothing
+            end,
+            post = function (u, uold, t, dt)
+                dt > 0 && push!(accepted_times, t)
+                return nothing
+            end,
+            sample = (u, t) -> push!(sample_times, t)
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sol = redirect_stdout(devnull) do
+            solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        end
+        expected_times = phase == :first ? [0.0] : [0.0, 0.1]
+        expected_value = transient ? (phase == :first ? 1.0 : 1 / 1.1) :
+            (phase == :first ? 0.0 : 0.1)
+        @test sol.t == expected_times
+        @test length(sol.u) == length(expected_times)
+        @test all(diff(sol.t) .> 0)
+        @test all(isapprox.(sol.u[end], expected_value))
+        @test sample_times == (phase == :after_target ? [0.1] : Float64[])
+        @test accepted_times == expected_times[2:end]
+        @test sol.history.times == (transient ? accepted_times : [0.0; accepted_times])
+    end
+    for unknown_storage in (:dense, :sparse), transient in (true, false)
+        control = SolverControl(
+            verbose = "", store_all = false, force_first_step = true,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            delta = (sys, u, uold, t, dt) -> 1.0
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = [0.0, 0.05]) : (; embed = [0.0, 0.05])
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t == [0.0, 0.05]
+        @test all(isapprox.(sol.u[end], transient ? 1 / 1.05 : 0.05))
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -220,6 +279,9 @@ function runtests()
     end
     @testset "C05: accepted timestamps and sampling" begin
         test_c05()
+    end
+    @testset "C06: accepted partial solutions after failure" begin
+        test_c06()
     end
     return true
 end

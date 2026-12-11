@@ -305,7 +305,9 @@ accepted step is solved with [`solve_step!`](@ref). Return a
 
 The step-size controller retries failed or rejected steps, records history
 when `control.log=true`, and may return a partial solution if the minimum
-step size is reached. `params` is forwarded to the physics callbacks. The
+step size is reached. Partial output contains only accepted states, and
+`control.sample` is called only for completed target intervals.
+`params` is forwarded to the physics callbacks. The
 behavior of `store_all`, `force_first_step`, and the step-size controls is
 described by [`SolverControl`](@ref).
 """
@@ -560,17 +562,19 @@ function solve_transient!(
                     end
                 end
             else
+                # Discard the failed trial and retain the last accepted state/time.
+                λ = λ0
+                solution .= oldsolution
                 break # break out of inner loop over timestep
             end # if solved
         end # while λ<λ_end
 
-        if !control.store_all # store last solution obtained
+        if !control.store_all && λ > tsol.t[end] # store only new accepted progress
             append!(tsol, λ, copy(solution))
         end
 
-        control.sample(solution, λ)
-
         if solved
+            control.sample(solution, λ)
             if !(λ ≈ lambdas[i + 1]) # check end of interval has been reached in inner loop
                 _warn("λ=$(λ), lambdas[i+1]=$(lambdas[i + 1])")
             end

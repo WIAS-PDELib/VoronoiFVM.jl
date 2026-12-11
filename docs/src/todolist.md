@@ -63,14 +63,16 @@ their own section and are not all equally urgent.
   `store_all` setting.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c05`.
 
-- [ ] **C06 — Never return a rejected iterate as accepted partial output.**
-  **Reproduced.** `src/vfvm_solver.jl:429–503,560–569`: after a rejected or
+- [x] **C06 — Never return a rejected iterate as accepted partial output.**
+  **Solved.** `src/vfvm_solver.jl:429–503,560–569`: after a rejected or
   failed final attempt, `solution` can contain an unaccepted iterate.
   `store_all=false` still appends it, and `sample` is still called.
   For `r=u`, `inival=1`, `times=[0,0.1]`, `Δt=Δt_min=0.1`,
   `Δu_opt=0.001`, and `handle_exceptions=true`, output has duplicate times
   `[0,0]` and states `1` and `0.90909`, despite accepting no step.
   Return the last accepted state/time and define sampling behavior on failure.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c06`.
+  Sampling is restricted to completed target intervals.
 
 - [ ] **C07 — Evaluate impedance storage at the steady state with the correct
   geometry.** **Reproduced.** `src/vfvm_impedance.jl:112–114,126–147`:
