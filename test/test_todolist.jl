@@ -134,6 +134,45 @@ function test_c03_outflow()
     return nothing
 end
 
+function scalar_system(; kwargs...)
+    function reaction!(f, u, node, data)
+        f[1] = u[1] - embedparam(node)
+        return nothing
+    end
+    return VoronoiFVM.System(
+        [0.0, 1.0]; species = [1], reaction = reaction!, is_linear = true, kwargs...
+    )
+end
+
+function test_c04()
+    for unknown_storage in (:dense, :sparse), transient in (true, false), fixed in (false, true)
+        steps = Float64[]
+        control = SolverControl(
+            verbose = "", Δu_opt = 100.0,
+            Δt = 0.3, Δt_min = 0.01, Δt_max = 0.03,
+            Δp = 0.3, Δp_min = 0.01, Δp_max = 0.03,
+            post = function (u, uold, t, dt)
+                dt > 0 && push!(steps, dt)
+                return nothing
+            end
+        )
+        if fixed
+            fixed_timesteps!(control, 0.1)
+            control.Δp = control.Δp_min = control.Δp_max = 0.1
+        end
+        targets = fixed ? [0.0, 0.05, 0.06, 0.2] : [0.0, 0.08, 0.081, 0.15]
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sys = scalar_system(; unknown_storage)
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t[end] ≈ targets[end]
+        @test all(t -> any(s -> isapprox(s, t), sol.t), targets)
+        @test all(dt -> 0 < dt <= (fixed ? 0.1 : 0.03) + 1.0e-14, steps)
+        expected = transient ? prod(dt -> 1 / (1 + dt), steps) : targets[end]
+        @test all(isapprox.(sol.u[end], expected))
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -146,6 +185,9 @@ function runtests()
     end
     @testset "C03: outflow parameter derivatives" begin
         test_c03_outflow()
+    end
+    @testset "C04: target-interval step clipping" begin
+        test_c04()
     end
     return true
 end

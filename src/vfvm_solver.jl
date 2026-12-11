@@ -410,6 +410,8 @@ function solve_transient!(
 
             # Try to solve, possibly with stepsize decrease
             while !solved
+                # Target intervals can be shorter than the nominal minimum step.
+                Δλ = min(Δλ, Δλ_max, λend - λ0)
                 solved = true
                 forced = false
                 errored = false
@@ -460,7 +462,7 @@ function solve_transient!(
                     istep_factorize = istep_factorize + 1
                 end
                 if !solved
-                    if Δλ ≈ Δλ_min
+                    if Δλ <= Δλ_min || Δλ ≈ Δλ_min
                         if !(control.force_first_step && istep == 0)
                             errmsg = """
                             At $(λstr)=$(λ |> rd): Δ$(λstr)_min=$(Δλ_min |> rd) reached while Δu/Δu_opt=$(Δu / Δu_opt |> rd).

@@ -166,6 +166,7 @@ Base.@kwdef mutable struct SolverControl
 
     """
     Minimal parameter step size.
+    A target interval may end with a shorter step.
     """
     Δp_min::Float64 = 1.0e-3
 
@@ -191,6 +192,7 @@ Base.@kwdef mutable struct SolverControl
 
     """
     Minimal time step size. Reaching it can abort step-size reduction.
+    A target interval may end with a shorter step.
     """
     Δt_min::Float64 = 1.0e-3
 
@@ -350,8 +352,8 @@ Configure `control` for fixed time steps of size `Δt`.
 
 The nominal, minimum, and maximum step sizes are all set to `Δt`, and
 update-based step rejection is disabled by setting `Δu_opt` to `floatmax()`.
-With the default `grow=1`, every accepted step uses `Δt`. The `grow` value is
-stored in `Δt_grow`; steps cannot grow beyond `Δt`.
+With the default `grow=1`, steps use `Δt` unless shortened to hit a target
+time. The `grow` value is stored in `Δt_grow`; steps cannot grow beyond `Δt`.
 """
 function fixed_timesteps!(control, Δt; grow = 1.0)
     control.Δt = Δt

@@ -16,6 +16,7 @@
 - 2026-12-10: Corrected edge-reaction Jacobian signs (C01).
 - 2026-12-11: Preserved parameters in old boundary-storage values (C02).
 - 2026-12-11: Corrected storage and outflow parameter derivatives (C03).
+- 2026-12-11: Clipped time/embedding steps to target intervals and maximum sizes (C04).
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that

@@ -46,12 +46,13 @@ their own section and are not all equally urgent.
   Fixed 2026-12-11; regression tests: `test/test_todolist.jl`,
   `test_c03_storage` and `test_c03_outflow`.
 
-- [ ] **C04 — Clip the first step of every target interval.** **Reproduced.**
+- [x] **C04 — Clip the first step of every target interval.** **Solved.**
   `src/vfvm_solver.jl:399–417,531–558`: clipping occurs only after an accepted
   step, not before entering a new interval. With `times=[0,0.05]`, default
   `Δt=0.1`, and a permissive update bound, the returned times are `[0,0.1]`.
   Enforce the interval endpoint and maximum step before every attempt, including
   fixed-step and embedding cases; test short and nonuniform intervals.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c04`.
 
 - [ ] **C05 — Store and sample the accepted time, not the preceding time.**
   **Reproduced.** `src/vfvm_solver.jl:408,565–569`: `λ0` is the start of the

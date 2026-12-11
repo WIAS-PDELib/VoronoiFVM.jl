@@ -456,7 +456,11 @@ let
 end
 
 # ╔═╡ 4cbea340-9c02-4e69-8f5e-62bf45312bdd
-@test isapprox(sum(sol2) / length(sol2.t), 2.4921650158811794, rtol = 1.0e-14)
+begin
+    # The first time step must respect Δt_max too.
+    @test maximum(diff(sol2.t)) <= 0.01 + 1.0e-14
+    @test isapprox(sum(sol2) / length(sol2.t), 2.464243586892628, rtol = 1.0e-14)
+end
 
 # ╔═╡ 1c18b5a0-cca6-46a1-bb9f-b3d65b8043c5
 md"""
