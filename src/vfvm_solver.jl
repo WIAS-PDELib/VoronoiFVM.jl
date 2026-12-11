@@ -565,10 +565,10 @@ function solve_transient!(
         end # while λ<λ_end
 
         if !control.store_all # store last solution obtained
-            append!(tsol, λ0, copy(solution))
+            append!(tsol, λ, copy(solution))
         end
 
-        control.sample(solution, λ0)
+        control.sample(solution, λ)
 
         if solved
             if !(λ ≈ lambdas[i + 1]) # check end of interval has been reached in inner loop

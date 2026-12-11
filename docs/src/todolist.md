@@ -54,13 +54,14 @@ their own section and are not all equally urgent.
   fixed-step and embedding cases; test short and nonuniform intervals.
   Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c04`.
 
-- [ ] **C05 — Store and sample the accepted time, not the preceding time.**
-  **Reproduced.** `src/vfvm_solver.jl:408,565–569`: `λ0` is the start of the
+- [x] **C05 — Store and sample the accepted time, not the preceding time.**
+  **Solved.** `src/vfvm_solver.jl:408,565–569`: `λ0` is the start of the
   last attempted step, but is used to label the final solution and invoke
   `sample`. For reaction `r=u`, `inival=1`, two steps of `0.1`, and
   `store_all=false`, the solution at `0.2` is stored at `0.1`; `sample` also
   receives `0.1`. Test solution/time pairing and callback times with either
   `store_all` setting.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c05`.
 
 - [ ] **C06 — Never return a rejected iterate as accepted partial output.**
   **Reproduced.** `src/vfvm_solver.jl:429–503,560–569`: after a rejected or

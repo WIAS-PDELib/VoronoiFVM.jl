@@ -173,6 +173,35 @@ function test_c04()
     return nothing
 end
 
+function test_c05()
+    targets = [0.0, 0.2, 0.3]
+    for unknown_storage in (:dense, :sparse), transient in (true, false), store_all in (false, true)
+        sample_times = Float64[]
+        sample_values = Float64[]
+        control = SolverControl(;
+            verbose = "", store_all, Δu_opt = 100.0,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            sample = function (u, t)
+                push!(sample_times, t)
+                push!(sample_values, u[1, 1])
+                return nothing
+            end
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t ≈ (store_all ? [0.0, 0.1, 0.2, 0.3] : targets)
+        @test sample_times ≈ targets[2:end]
+        @test sample_values ≈ (transient ? [1 / 1.1^2, 1 / 1.1^3] : targets[2:end])
+        for (i, t) in enumerate(sol.t)
+            expected = transient ? 1 / 1.1^round(Int, t / 0.1) : t
+            @test all(isapprox.(sol.u[i], expected))
+        end
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -188,6 +217,9 @@ function runtests()
     end
     @testset "C04: target-interval step clipping" begin
         test_c04()
+    end
+    @testset "C05: accepted timestamps and sampling" begin
+        test_c05()
     end
     return true
 end
