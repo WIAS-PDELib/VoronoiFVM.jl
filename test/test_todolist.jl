@@ -261,6 +261,65 @@ function test_c06()
     return nothing
 end
 
+function test_c16()
+    function bcondition!(f, u, node, data)
+        p = parameters(u)
+        parameter = isempty(p) ? -100.0 : p[1]
+        value = VoronoiFVM.time(node) + 10 * embedparam(node) + parameter + data
+        boundary_dirichlet!(f, u, node; species = 1, value)
+        return nothing
+    end
+    function storage!(f, u, node, data)
+        f[1] = u[1]
+        f[2] = u[1] + u[2]
+        return nothing
+    end
+    for unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], nparams = 1, data = 1.0,
+            bcondition = bcondition!, storage = storage!, is_linear = true,
+            unknown_storage
+        )
+        state = VoronoiFVM.SystemState(sys; data = 3.0, params = [5.0])
+        u = unknowns(sys)
+        VoronoiFVM.evaluate_residual_and_jacobian!(
+            state, u; t = 2.0, embed = 0.4, params = [5.0], init_dirichlet = true
+        )
+        @test all(isapprox.(u[1, :], 14.0))
+        @test all(iszero, u[2, :])
+        @test all(iszero, VoronoiFVM.dofs(state.residual))
+        u .= 0
+        residual, _ = evaluate_residual_and_jacobian(
+            sys, u; t = 2.0, embed = 0.4, params = [5.0], init_dirichlet = true
+        )
+        @test all(isapprox.(u[1, :], 12.0))
+        @test all(iszero, VoronoiFVM.dofs(residual))
+
+        for targets in ([2.0], [2.0, 2.1])
+            inival = unknowns(sys; inival = 0.0)
+            sol = solve(
+                sys; inival, times = targets, params = [3.0], data = 0.25,
+                verbose = "", Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1, Δu_opt = 100.0
+            )
+            @test sol.t == targets
+            @test all(isapprox.(sol.u[1][1, :], 5.25))
+            @test all(iszero, sol.u[1][2, :])
+            @test all(isapprox.(sol.u[end][1, :], targets[end] + 3.25))
+            # Coupled storage must use the initialized Dirichlet values at the old time.
+            @test all(isapprox.(sol.u[end][2, :], targets[1] - targets[end]))
+            @test all(iszero, VoronoiFVM.dofs(inival))
+        end
+    end
+    sys = VoronoiFVM.System([0.0, 1.0]; species = [1])
+    enable_boundary_species!(sys, 2, [1])
+    inival = unknowns(sys; inival = 7.0)
+    sol = solve(sys; inival, times = [2.0], verbose = "")
+    @test sol.u[1][2, 1] == 7.0
+    @test sol.u[1][2, 2] == 0.0
+    @test inival[2, 2] == 7.0
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -282,6 +341,9 @@ function runtests()
     end
     @testset "C06: accepted partial solutions after failure" begin
         test_c06()
+    end
+    @testset "C16: initialization context and initial snapshots" begin
+        test_c16()
     end
     return true
 end

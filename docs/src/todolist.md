@@ -158,8 +158,8 @@ their own section and are not all equally urgent.
   evaluation, and SciML entry points; either support or explicitly reject
   incompatible generic/nonlocal operators.
 
-- [ ] **C16 — Make initialization use the right time/parameters and store the
-  initialized state.** **Reproduced / inspection.**
+- [x] **C16 — Make initialization use the right time/parameters and store the
+  initialized state.** **Solved.**
   `src/vfvm_solver.jl:252–255,347–357`: the evaluation helper does not forward
   `t`, `embed`, or `params` to Dirichlet initialization.
   A boundary value equal to time is initialized to zero even with `t=2`.
@@ -168,6 +168,9 @@ their own section and are not all equally urgent.
   In transient mode the first time is also passed as the embedding parameter.
   Define handling of inconsistent initial data and test nonzero initial times,
   time/parameter-dependent boundaries, and stored initial snapshots.
+  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c16`.
+  Initial Dirichlet/inactive values are initialized on a copy before storing
+  the initial snapshot and old-time state; caller-owned initial data are unchanged.
 
 - [ ] **C17 — Clarify and honor mutation semantics of solver callbacks.**
   **Reproduced / inspection.** `src/vfvm_solver.jl:39,363–367,418–432,525–529`:

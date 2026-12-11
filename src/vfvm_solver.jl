@@ -251,7 +251,7 @@ Dirichlet boundary conditions of the system are satisfied. `params`, `t`,
 """
 function evaluate_residual_and_jacobian!(state, u; params = Float64[], t = 0.0, tstep = Inf, embed = 0.0, init_dirichlet = false)
     if init_dirichlet
-        _initialize_dirichlet!(u, state.system, state.data)
+        _initialize_dirichlet!(u, state.system, state.data; time = t, λ = embed, params)
     end
     eval_and_assemble(
         state.system,
@@ -299,8 +299,10 @@ Drive an implicit-Euler transient solve or a parameter-embedding solve.
 
 If `transient=true`, `lambdas` contains the target times. If
 `transient=false`, it contains target embedding-parameter values and `time`
-is the fixed physical time. `inival` is copied for the initial state; each
-accepted step is solved with [`solve_step!`](@ref). Return a
+is the fixed physical time. `inival` is copied for the initial state. In
+transient mode, initialize its Dirichlet and inactive values at the first time
+before storing it and using it as the old time-level solution. Each accepted
+step is solved with [`solve_step!`](@ref). Return a
 [`TransientSolution`](@ref).
 
 The step-size controller retries failed or rejected steps, records history
@@ -353,10 +355,9 @@ function solve_transient!(
     if transient
         # Transient mode only installs and stores the initial state. The
         # first step is handled by the common evolution loop below.
-        # Initialize transient solution struct
+        _initialize!(solution, state.system, state.data; time = Float64(lambdas[1]), λ = 0.0, params)
+        oldsolution .= solution
         tsol = TransientSolution(Float64(lambdas[1]), copy(solution); in_memory = control.in_memory)
-        # Initialize Dirichlet boundary values
-        _initialize_dirichlet!(solution, state.system, state.data; time, λ = Float64(lambdas[1]), params)
     else
         # Embedding mode first performs and records a stationary solve at
         # lambdas[1]. Its history can therefore contain one extra entry.
