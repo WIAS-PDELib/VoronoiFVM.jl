@@ -467,8 +467,8 @@ Separate sparse-array reset probe: 1,001 nodes, exactly two enabled species,
 
 ## Suggested fixing order
 
-1. Numerical assembly, storage, and failed-solve acceptance: C01–C03, C07–C09.
-2. Transient output/step correctness: C04–C06, C16.
+1. **Solved.** Numerical assembly, storage, and failed-solve acceptance: C01–C03, C07–C09.
+2. **Solved.** Transient output/step correctness: C04–C06, C16.
 3. **Solved.** SciML callbacks/data/cache behavior and silent keyword loss: C10–C13.
 4. System lifecycle and remaining API regressions; add tests with each fix.
 5. Establish reproducible benchmarks, then prioritize F01–F06 from real workloads.

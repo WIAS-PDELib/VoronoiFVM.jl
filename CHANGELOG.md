@@ -1,16 +1,10 @@
 # Changes
 ## Unreleased
-   - Improved source docstrings throughout the package
-   - Fixed several inconsistencies uncovered while documenting: keyword
-     forwarding in `plothistory(sys,tsol)`, time-indexed SciML reshaping,
-     honoring of the `SystemState` `matrixtype` keyword, boundary-edge
-     residual assembly, time-step-based factorization reuse, time-dependent
-     caching in the SciML interface, fresh work-array/parameter allocation in
-     `similar(::SystemState)`, and partition assignment for boundary-edge
-     callback objects.
+- Improved source docstrings throughout the package
 
 ### Added
 - 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
+- 2026-12-18: Marked completed groups in the suggested fixing order.
 
 ### Fixed
 - 2026-12-10: Corrected edge-reaction Jacobian signs (C01).
