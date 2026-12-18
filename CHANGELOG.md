@@ -21,6 +21,7 @@
 - 2026-12-18: Honored state-specific data in SciML residuals, Jacobians, and mass matrices (C11).
 - 2026-12-18: Tracked SciML cache inputs and added explicit invalidation for mutable data (C12).
 - 2026-12-18: Honored generic-operator keyword aliases and diagnosed unknown physics/solve options (C13).
+- 2026-12-18: Gave the API-update notebook's Jacobi-preconditioned solve enough linear iterations.
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that

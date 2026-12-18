@@ -225,6 +225,8 @@ md"""
 md"""
 ##### BICGstab from Krylov.jl with diagonal (Jacobi) preconditioner
 The Jacobi preconditioner is defined in ExtendableSparse.jl.
+The fine grid needs a larger linear iteration budget than the default;
+the convergence tolerances are unchanged.
 """
 
 # ╔═╡ b70524fc-b8b1-4dee-b77d-e3f8d6d2837b
@@ -232,6 +234,7 @@ krydiag_sol = solve(
     sys0;
     inival = 0.1,
     method_linear = KrylovJL_BICGSTAB(; precs = JacobiPreconBuilder()),
+    maxiters_linear = 1000,
     verbose = false,
 )
 
