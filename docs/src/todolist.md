@@ -105,12 +105,13 @@ their own section and are not all equally urgent.
   The mixture example uses fully coupled direct preconditioning for BiCGStab
   and a larger linear iteration budget instead of accepting failed iterations.
 
-- [ ] **C10 — Pass SciML callbacks as a keyword.** **Reproduced.**
+- [x] **C10 — Pass SciML callbacks as a keyword.** **Solved.**
   `src/vfvm_diffeq_interface.jl:186–193`: the fifth positional argument of
   `SciMLBase.ODEProblem` is `problem_type`, not `callback`.
   Passing a `DiscreteCallback` produces a problem with that callback as
   `problem_type`, and no `callback` entry in `prob.kwargs`.
   Use the supported keyword constructor and test that a callback actually fires.
+  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c10`.
 
 - [ ] **C11 — Honor state-specific data in SciML assembly and the mass matrix.**
   **Reproduced.** `src/vfvm_diffeq_interface.jl:22,76–84`:

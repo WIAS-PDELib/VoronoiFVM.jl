@@ -23,6 +23,7 @@
 - 2026-12-11: Corrected impedance storage state, geometry, and parameters (C07).
 - 2026-12-11: Preserved nonsymmetric impedance storage contributions (C08).
 - 2026-12-11: Rejected unsuccessful linear solves before accepting Newton updates (C09).
+- 2026-12-18: Forwarded SciML callbacks through the supported keyword interface (C10).
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that

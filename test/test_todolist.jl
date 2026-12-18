@@ -2,6 +2,7 @@ module test_todolist
 
 using Test
 using VoronoiFVM
+using OrdinaryDiffEqRosenbrock: Rosenbrock23
 
 function assemble!(state, u, uold; params = state.params, tstep = 1.0)
     VoronoiFVM.eval_and_assemble(
@@ -505,6 +506,41 @@ function test_c09()
     return nothing
 end
 
+function test_c10()
+    S = VoronoiFVM.SciMLBase
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            use_state in (false, true)
+        sys = VoronoiFVM.System([0.0, 1.0]; species = [1], assembly, unknown_storage)
+        target = use_state ? VoronoiFVM.SystemState(sys) : sys
+        initial = unknowns(sys; inival = 1.0)
+        calls = Ref(0)
+        callback = S.DiscreteCallback(
+            (u, t, integrator) -> t == 0.125,
+            function (integrator)
+                calls[] += 1
+                integrator.u .= 2.0
+                return nothing
+            end
+        )
+        problem = S.ODEProblem(target, initial, (0.0, 0.25); callback)
+        @test problem.problem_type !== callback
+        @test haskey(problem.kwargs, :callback)
+        if haskey(problem.kwargs, :callback)
+            @test problem.kwargs[:callback] === callback
+        end
+        sol = solve(problem, Rosenbrock23(); tstops = [0.125], abstol = 1.0e-9, reltol = 1.0e-9)
+        @test S.successful_retcode(sol)
+        @test calls[] == 1
+        @test sol.u[end] ≈ [2.0, 2.0]
+        @test all(==(1.0), VoronoiFVM.dofs(initial))
+        default_problem = S.ODEProblem(target, initial, (0.0, 0.25))
+        default_sol = solve(default_problem, Rosenbrock23())
+        @test S.successful_retcode(default_sol)
+        @test default_sol.u[end] ≈ [1.0, 1.0]
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -538,6 +574,9 @@ function runtests()
     end
     @testset "C09: linear-solver return codes" begin
         test_c09()
+    end
+    @testset "C10: SciML callback forwarding" begin
+        test_c10()
     end
     return true
 end

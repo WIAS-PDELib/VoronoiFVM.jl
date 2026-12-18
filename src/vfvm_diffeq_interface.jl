@@ -189,7 +189,7 @@ function SciMLBase.ODEProblem(
     )
     state.params .= params
     odefunction = SciMLBase.ODEFunction(state; jacval = dofs(inival), tjac = tspan[1])
-    return SciMLBase.ODEProblem(odefunction, dofs(inival), tspan, state, callback)
+    return SciMLBase.ODEProblem(odefunction, dofs(inival), tspan, state; callback)
 end
 
 """
