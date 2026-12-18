@@ -622,7 +622,11 @@ function test_c12_callbacks()
                     eval_rhs!(rhs, integrator.u, integrator.p, integrator.t)
                     push!(values, rhs)
                 end
-                S.u_modified!(integrator, true)
+                if isdefined(S, :derivative_discontinuity!)
+                    S.derivative_discontinuity!(integrator, true)
+                else
+                    S.u_modified!(integrator, true)
+                end
                 return nothing
             end
         )
