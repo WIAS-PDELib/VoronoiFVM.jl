@@ -109,6 +109,14 @@ function _info(str)
 end
 
 
+function _warn_unsupported_kwargs(context, names)
+    if !isempty(names)
+        @warn "Unsupported keyword argument(s) for $(context): $(join(names, ", "))"
+    end
+    return nothing
+end
+
+
 """
       _warn(error, backtrace)
 

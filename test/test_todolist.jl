@@ -709,6 +709,80 @@ function test_c12()
     return nothing
 end
 
+function test_c13()
+    function operator!(f, u, sys, data)
+        f[1] = data * (2 * u[1] - u[2])
+        f[2] = data * (3 * u[1] + 4 * u[2])
+        return nothing
+    end
+    other_operator! = (f, u, sys, data) -> (f .= u)
+    pattern_calls = Ref(0)
+    function sparsity(sys)
+        pattern_calls[] += 1
+        return VoronoiFVM.SparseArrays.sparse(ones(2, 2))
+    end
+    other_sparsity = sys -> VoronoiFVM.SparseArrays.sparse(ones(2, 2))
+    expected = [4.5 -2.0; 6.0 8.5]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            route in (:physics, :system, :mutation), canonical in (false, true),
+            explicit_pattern in (false, true)
+        operator_kw = canonical ? (; generic_operator = operator!) : (; generic = operator!)
+        sparsity_kw = !explicit_pattern ? (;) :
+            canonical ? (; generic_operator_sparsity = sparsity) : (; generic_sparsity = sparsity)
+        callbacks = (;
+            data = 2.0, reaction = (f, u, node, data) -> (f[1] = u[1]),
+            source = (f, node, data) -> (f[1] = 2.0), operator_kw..., sparsity_kw...,
+        )
+        options = (; species = [1], assembly, unknown_storage, is_linear = true)
+        sys = if route == :physics
+            physics = VoronoiFVM.Physics(; callbacks...)
+            VoronoiFVM.System(VoronoiFVM.ExtendableGrids.simplexgrid([0.0, 1.0]), physics; options...)
+        elseif route == :system
+            VoronoiFVM.System([0.0, 1.0]; callbacks..., options...)
+        else
+            physics!(VoronoiFVM.System([0.0, 1.0]; options...); callbacks...)
+        end
+        @test sys.physics.generic_operator === operator!
+        @test sys.physics.generic_operator_sparsity === (explicit_pattern ? sparsity : VoronoiFVM.nofunc)
+        pattern_calls[] = 0
+        u = unknowns(sys)
+        VoronoiFVM.dofs(u) .= [1.0, 2.0]
+        residual, matrix, sol = redirect_stdout(devnull) do
+            residual, matrix = evaluate_residual_and_jacobian(sys, u)
+            sol = solve(sys; verbose = "")
+            return residual, matrix, sol
+        end
+        @test Matrix(matrix) ≈ expected
+        @test VoronoiFVM.dofs(residual) ≈ expected * [1.0, 2.0] .- 1.0
+        @test VoronoiFVM.dofs(sol) ≈ expected \ ones(2)
+        @test pattern_calls[] == Int(explicit_pattern)
+    end
+    physics = @test_logs VoronoiFVM.Physics(;
+        generic = operator!, generic_operator = operator!,
+        generic_sparsity = sparsity, generic_operator_sparsity = sparsity
+    )
+    @test physics.generic_operator === operator!
+    @test physics.generic_operator_sparsity === sparsity
+    @test_throws ArgumentError VoronoiFVM.Physics(; generic = operator!, generic_operator = other_operator!)
+    @test_throws ArgumentError VoronoiFVM.Physics(;
+        generic_sparsity = sparsity, generic_operator_sparsity = other_sparsity
+    )
+    @test_logs (:warn, r"Unsupported.*Physics.*rection") VoronoiFVM.Physics(; rection = operator!)
+    @test_logs (:warn, r"Unsupported.*Physics.*stoarge") VoronoiFVM.System(
+        [0.0, 1.0]; species = [1], stoarge = operator!
+    )
+    sys = scalar_system()
+    @test_logs (:warn, r"Unsupported.*Physics.*bconditon") physics!(sys; bconditon = operator!)
+    sys = scalar_system()
+    @test_logs (:warn, r"Unsupported.*solve!.*abstoll") solve(sys; verbose = "", abstoll = 1.0e-8)
+    @test_logs solve(
+        sys; verbose = "", control = SolverControl(), abstol = 1.0e-9, times = nothing, embed = nothing
+    )
+    @test_throws MethodError SolverControl(; abstoll = 1.0e-8)
+    @test_logs VoronoiFVM.System([0.0, 1.0]; species = [1], bcondition = VoronoiFVM.nofunc)
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -751,6 +825,9 @@ function runtests()
     end
     @testset "C12: SciML cache invalidation" begin
         test_c12()
+    end
+    @testset "C13: physics keyword aliases and diagnostics" begin
+        test_c13()
     end
     return true
 end

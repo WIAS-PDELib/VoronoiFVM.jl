@@ -625,13 +625,18 @@ function CommonSolve.solve!(
         @error "wrong type of inival: $(typeof(inival))"
     end
 
+    unsupported = Symbol[]
     for pair in kwargs
         if first(pair) != :times &&
-                first(pair) != :embed &&
-                hasfield(SolverControl, first(pair))
-            setproperty!(control, first(pair), last(pair))
+                first(pair) != :embed
+            if hasfield(SolverControl, first(pair))
+                setproperty!(control, first(pair), last(pair))
+            else
+                push!(unsupported, first(pair))
+            end
         end
     end
+    _warn_unsupported_kwargs("solve!", unsupported)
 
     if !isnothing(data)
         state.data = data
@@ -686,6 +691,7 @@ Keyword arguments:
     [`SolverControl`](@ref)
    -  All elements of [`SolverControl`](@ref) can be used as kwargs. Eventually overwrites values given via `control`
    - `params`: Parameters (Parameter handling is experimental and may change)
+   - Unsupported keywords emit a warning and are ignored for compatibility.
     
 - __Stationary solver__:
   Invoked if neither `times` nor `embed`, nor `tstep` are given as keyword argument.

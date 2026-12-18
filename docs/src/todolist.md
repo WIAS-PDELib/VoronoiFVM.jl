@@ -137,14 +137,17 @@ their own section and are not all equally urgent.
   rebuilds are tracked. Use `invalidate_diffeq!` for in-place user-data or
   captured-value changes; rebuild SciML problems after mass/sparsity changes.
 
-- [ ] **C13 — Stop silently ignoring documented physics keywords.**
-  **Reproduced.** `src/vfvm_system.jl:209–214,320–340`;
+- [x] **C13 — Stop silently ignoring documented physics keywords.**
+  **Solved.** `src/vfvm_system.jl:209–214,320–340`;
   `src/vfvm_physics.jl:230–245`: `System` documents `generic_operator` and
   `generic_operator_sparsity`, but `Physics` accepts only `generic` and
   `generic_sparsity`; its catch-all kwargs discard the documented names.
   `System(...; generic_operator=...)` therefore has no generic operator.
   Add compatible aliases and diagnostics for unknown keywords; test misspelled
   callbacks and solve/control options as well.
+  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c13`.
+  Canonical and legacy generic-operator names work; conflicting aliases error,
+  while unknown physics/solve keywords warn for compatibility.
 
 - [ ] **C14 — Repair system completion/mutation safety.**
   **Reproduced / inspection.** `src/vfvm_system.jl:396–409,460–481,523–545,565–630`:
@@ -466,6 +469,6 @@ Separate sparse-array reset probe: 1,001 nodes, exactly two enabled species,
 
 1. Numerical assembly, storage, and failed-solve acceptance: C01–C03, C07–C09.
 2. Transient output/step correctness: C04–C06, C16.
-3. SciML callbacks/data/cache behavior and silent keyword loss: C10–C13.
+3. **Solved.** SciML callbacks/data/cache behavior and silent keyword loss: C10–C13.
 4. System lifecycle and remaining API regressions; add tests with each fix.
 5. Establish reproducible benchmarks, then prioritize F01–F06 from real workloads.
