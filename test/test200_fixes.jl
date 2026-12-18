@@ -1,4 +1,4 @@
-module test_todolist
+module test_fixes
 
 using Test
 using VoronoiFVM
@@ -31,6 +31,8 @@ function parameter_derivatives(state, u, uold; tstep = 0.25)
     return actual
 end
 
+# C01: Verify that edge reactions assemble consistently with the same
+# nonsymmetric signs in residual and Jacobian for all assembly/storage modes.
 function test_c01()
     function edgereaction!(f, u, edge, data)
         f[1] = 2 * u[1, 1] + 3 * u[2, 1] + 5 * u[1, 2] + 7 * u[2, 2]
@@ -57,6 +59,8 @@ function test_c01()
     return nothing
 end
 
+# C02: Check that old boundary storage values preserve both species values
+# and parameters, avoiding parameter-tail corruption or shape errors.
 function test_c02()
     function bstorage!(f, u, node, data)
         p = parameters(u)[1]
@@ -80,6 +84,8 @@ function test_c02()
     return nothing
 end
 
+# C03 (storage): Compare assembled parameter derivatives with finite
+# differences for bulk and boundary storage, including old-time terms.
 function test_c03_storage()
     function storage!(f, u, node, data)
         p = parameters(u)
@@ -108,6 +114,8 @@ function test_c03_storage()
     return nothing
 end
 
+# C03 (outflow): Check parameter derivatives and endpoint signs of outflow
+# boundary contributions in both orientations and at steady state.
 function test_c03_outflow()
     function boutflow!(f, u, edge, data)
         p = parameters(u)
@@ -145,6 +153,8 @@ function scalar_system(; kwargs...)
     )
 end
 
+# C04: Confirm that every target or embedding interval clips the step to its
+# endpoint and to configured step-size bounds, including fixed-step mode.
 function test_c04()
     for unknown_storage in (:dense, :sparse), transient in (true, false), fixed in (false, true)
         steps = Float64[]
@@ -174,6 +184,8 @@ function test_c04()
     return nothing
 end
 
+# C05: Verify stored solution times and sampling callbacks use accepted
+# timestamps and matching values for both store_all settings.
 function test_c05()
     targets = [0.0, 0.2, 0.3]
     for unknown_storage in (:dense, :sparse), transient in (true, false), store_all in (false, true)
@@ -203,6 +215,8 @@ function test_c05()
     return nothing
 end
 
+# C06: Check that rejected and failed trial steps never appear in accepted
+# output, sampling callbacks, or histories, and that forced first steps work.
 function test_c06()
     for unknown_storage in (:dense, :sparse), transient in (true, false),
             store_all in (false, true), failure in (:rejection, :exception),
@@ -262,6 +276,8 @@ function test_c06()
     return nothing
 end
 
+# C16: Ensure initialization and solves use supplied time, embedding, params,
+# and data, and store initialized Dirichlet values without mutating input data.
 function test_c16()
     function bcondition!(f, u, node, data)
         p = parameters(u)
@@ -321,6 +337,8 @@ function test_c16()
     return nothing
 end
 
+# C07: Verify impedance storage linearization uses the actual state,
+# parameters, and boundary geometry for nonlinear and boundary storage.
 function test_c07()
     coefficient(u) = isempty(parameters(u)) ? 1.0 : parameters(u)[1]
     function storage!(f, u, node, data)
@@ -378,6 +396,8 @@ function test_c07()
     return nothing
 end
 
+# C08: Check nonsymmetric impedance storage is not transposed and harmonic
+# solves preserve matrix sparsity structure across repeated frequencies.
 function test_c08()
     function storage!(f, u, node, data)
         f[1] = u[1] + 2 * u[2]
@@ -421,6 +441,8 @@ function test_c08()
     return nothing
 end
 
+# C09: Ensure unsuccessful linear solver return codes are rejected before
+# accepting updates, while direct solvers with Default status remain accepted.
 function test_c09()
     function flux!(f, u, edge, data)
         f[1] = u[1, 1] - u[1, 2]
@@ -506,6 +528,8 @@ function test_c09()
     return nothing
 end
 
+# C10: Verify SciML callbacks are forwarded through ODEProblem's callback
+# keyword and invoked correctly for both System and SystemState targets.
 function test_c10()
     S = VoronoiFVM.SciMLBase
     for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
@@ -541,6 +565,8 @@ function test_c10()
     return nothing
 end
 
+# C11: Check SciML residuals, Jacobians, and mass matrices honor state-specific
+# data independently for different states sharing one underlying system.
 function test_c11()
     function storage!(f, u, node, data)
         f[1] = data * u[1] + 2 * u[2]
@@ -592,6 +618,8 @@ function test_c11()
     return nothing
 end
 
+# Helper for C12: evaluate RHS and Jacobian and check values plus whether
+# assembly was reused or refreshed.
 function check_sciml_cache(state, u, t, diagonal; forcing = zeros(length(u)), new_assembly = true)
     count = state.history.nd
     rhs = similar(u)
@@ -604,6 +632,8 @@ function check_sciml_cache(state, u, t, diagonal; forcing = zeros(length(u)), ne
     return nothing
 end
 
+# C12 (callbacks): Confirm an ODE callback changing state parameters triggers
+# cache invalidation so subsequent RHS evaluations see the new parameters.
 function test_c12_callbacks()
     S = VoronoiFVM.SciMLBase
     for unknown_storage in (:dense, :sparse)
@@ -640,6 +670,9 @@ function test_c12_callbacks()
     return nothing
 end
 
+# C12: Verify SciML cache invalidation tracks state inputs such as u, time,
+# params, data, boundaries, physics, and grid changes, including mixed solves,
+# explicit invalidation, failed assembly, and repeated problem construction.
 function test_c12()
     function reaction!(f, u, node, data)
         f[1] = (data[] * parameters(u)[1] + VoronoiFVM.time(node)) * u[1]
@@ -713,6 +746,8 @@ function test_c12()
     return nothing
 end
 
+# C13: Check canonical and legacy generic-operator/sparsity keywords, conflict
+# errors, and warnings or errors for unknown physics, solve, and control options.
 function test_c13()
     function operator!(f, u, sys, data)
         f[1] = data * (2 * u[1] - u[2])

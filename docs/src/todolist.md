@@ -24,7 +24,7 @@ their own section and are not all equally urgent.
   `[1 -2; -1 2]`, whereas finite differences give `[1 2; 1 2]`.
   Correct the blocks and test nonsymmetric endpoint/species couplings under both
   assembly strategies.
-  Fixed 2026-12-10; regression test: `test/test_todolist.jl`, `test_c01`.
+  Fixed 2026-12-10; regression test: `test/test200_fixes.jl`, `test_c01`.
 
 - [x] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
   **Solved.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`
@@ -33,7 +33,7 @@ their own section and are not all equally urgent.
   broadcasts its old value over the parameter. With `bstorage = p*u`, `U=UOld=1`,
   `p=2`, and `tstep=1`, the storage residual is `[1 1]` instead of zero.
   Copy only `UKOld[1:nspecies]` and test both layouts.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c02`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c02`.
 
 - [x] **C03 — Make parameter derivatives agree with the assembled residual.**
   **Solved.** `src/vfvm_assembly.jl:108–111,280–287,413–415`:
@@ -43,7 +43,7 @@ their own section and are not all equally urgent.
   Separately, the second-endpoint outflow parameter contribution uses `+=`,
   while that endpoint's residual uses a minus sign. Add finite-difference checks
   of `state.dudp` for bulk/boundary storage and both outflow orientations.
-  Fixed 2026-12-11; regression tests: `test/test_todolist.jl`,
+  Fixed 2026-12-11; regression tests: `test/test200_fixes.jl`,
   `test_c03_storage` and `test_c03_outflow`.
 
 - [x] **C04 — Clip the first step of every target interval.** **Solved.**
@@ -52,7 +52,7 @@ their own section and are not all equally urgent.
   `Δt=0.1`, and a permissive update bound, the returned times are `[0,0.1]`.
   Enforce the interval endpoint and maximum step before every attempt, including
   fixed-step and embedding cases; test short and nonuniform intervals.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c04`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c04`.
 
 - [x] **C05 — Store and sample the accepted time, not the preceding time.**
   **Solved.** `src/vfvm_solver.jl:408,565–569`: `λ0` is the start of the
@@ -61,7 +61,7 @@ their own section and are not all equally urgent.
   `store_all=false`, the solution at `0.2` is stored at `0.1`; `sample` also
   receives `0.1`. Test solution/time pairing and callback times with either
   `store_all` setting.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c05`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c05`.
 
 - [x] **C06 — Never return a rejected iterate as accepted partial output.**
   **Solved.** `src/vfvm_solver.jl:429–503,560–569`: after a rejected or
@@ -71,7 +71,7 @@ their own section and are not all equally urgent.
   `Δu_opt=0.001`, and `handle_exceptions=true`, output has duplicate times
   `[0,0]` and states `1` and `0.90909`, despite accepting no step.
   Return the last accepted state/time and define sampling behavior on failure.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c06`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c06`.
   Sampling is restricted to completed target intervals.
 
 - [x] **C07 — Evaluate impedance storage at the steady state with the correct
@@ -83,7 +83,7 @@ their own section and are not all equally urgent.
   boundary-region-dependent storage sees the wrong geometry.
   Initialize both evaluators' inputs from `U0`, include parameter values where
   required, and test nonlinear and region-dependent storage.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c07`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c07`.
 
 - [x] **C08 — Do not transpose the impedance storage contribution.**
   **Solved.** `src/vfvm_impedance.jl:236–244`: CSC column `i`, row
@@ -91,7 +91,7 @@ their own section and are not all equally urgent.
   For storage Jacobian `[1 2; 3 4]`, the imaginary block becomes its transpose
   times the node volume. Test the assembled matrix and harmonic solution with
   nonsymmetric cross-species storage, including repeated frequencies.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c08`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c08`.
 
 - [x] **C09 — Check the linear solver's return code.** **Solved.**
   `src/vfvm_linsolve.jl:55–61`: any nonthrowing result is copied into the Newton
@@ -100,7 +100,7 @@ their own section and are not all equally urgent.
   non-solution as successful while LinearSolve reported `ReturnCode.MaxIters`.
   Check success before accepting `sol.u`; test nonconvergence and ensure that
   `is_linear=true` cannot bypass the failure.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c09`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c09`.
   Unspecified (`Default`) statuses remain compatible with direct solvers.
   The mixture example uses fully coupled direct preconditioning for BiCGStab
   and a larger linear iteration budget instead of accepting failed iterations.
@@ -111,7 +111,7 @@ their own section and are not all equally urgent.
   Passing a `DiscreteCallback` produces a problem with that callback as
   `problem_type`, and no `callback` entry in `prob.kwargs`.
   Use the supported keyword constructor and test that a callback actually fires.
-  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c10`.
+  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c10`.
 
 - [x] **C11 — Honor state-specific data in SciML assembly and the mass matrix.**
   **Solved.** `src/vfvm_diffeq_interface.jl:22,76–84`:
@@ -120,7 +120,7 @@ their own section and are not all equally urgent.
   remains `[-0.5,-0.5]` rather than `[-1.5,-1.5]` on a unit edge.
   The analogous storage callback also produces the wrong mass matrix.
   Test independent states with different data on the same system.
-  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c11`.
+  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c11`.
 
 - [x] **C12 — Invalidate the SciML assembly cache when inputs other than `u,t`
   change.** **Solved.**
@@ -132,7 +132,7 @@ their own section and are not all equally urgent.
   clearing `uhash`, and preparation does not force invalidation.
   Introduce an explicit invalidation/versioning contract and test parameter
   callbacks, repeated problems, and mixed use of a state.
-  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c12`.
+  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c12`.
   Parameters, boundary arrays, data replacement, physics replacement, and grid
   rebuilds are tracked. Use `invalidate_diffeq!` for in-place user-data or
   captured-value changes; rebuild SciML problems after mass/sparsity changes.
@@ -145,7 +145,7 @@ their own section and are not all equally urgent.
   `System(...; generic_operator=...)` therefore has no generic operator.
   Add compatible aliases and diagnostics for unknown keywords; test misspelled
   callbacks and solve/control options as well.
-  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c13`.
+  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c13`.
   Canonical and legacy generic-operator names work; conflicting aliases error,
   while unknown physics/solve keywords warn for compatibility.
 
@@ -183,7 +183,7 @@ their own section and are not all equally urgent.
   In transient mode the first time is also passed as the embedding parameter.
   Define handling of inconsistent initial data and test nonzero initial times,
   time/parameter-dependent boundaries, and stored initial snapshots.
-  Fixed 2026-12-11; regression test: `test/test_todolist.jl`, `test_c16`.
+  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c16`.
   Initial Dirichlet/inactive values are initialized on a copy before storing
   the initial snapshot and old-time state; caller-owned initial data are unchanged.
 
