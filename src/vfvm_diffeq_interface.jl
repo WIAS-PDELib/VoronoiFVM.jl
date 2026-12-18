@@ -1,3 +1,4 @@
+# Specialize the cache check on the concrete system type to avoid boxing its fields.
 """
     $(SIGNATURES)
 
@@ -11,7 +12,6 @@ Evaluation uses `tstep=Inf`, since the ODE solver represents the time
 derivative through the mass matrix. The first actual assembly increments
 `state.history.nd`.
 """
-# Specialize the cache check on the concrete system type to avoid boxing its fields.
 @inline _eval_res_jac!(state, u, t) = _eval_res_jac!(state, u, t, state.system)
 
 function _eval_res_jac!(state, u, t, system)
