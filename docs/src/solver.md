@@ -125,10 +125,17 @@ depends on the ODE solver.
 Using [`reshape(::AbstractDiffEqArray,::VoronoiFVM.AbstractSystem)`](@ref) on `(odesol, system)` returns a [`TransientSolution`](@ref) knowing
 the species structure.
 
+When reusing a `SystemState`, parameter and boundary-array changes are tracked
+by the SciML assembly cache. After mutating user data or callback-captured
+values in place, call [`invalidate_diffeq!`](@ref). Creating a new
+`ODEFunction`/`ODEProblem` always refreshes the assembly; rebuild it whenever
+storage, geometry, or the Jacobian sparsity changes.
+
 ```@docs
 SciMLBase.ODEProblem
 reshape(::AbstractDiffEqArray,::VoronoiFVM.AbstractSystem)
 SciMLBase.ODEFunction
+invalidate_diffeq!
 ```
 
 

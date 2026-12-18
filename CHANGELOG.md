@@ -25,6 +25,7 @@
 - 2026-12-11: Rejected unsuccessful linear solves before accepting Newton updates (C09).
 - 2026-12-18: Forwarded SciML callbacks through the supported keyword interface (C10).
 - 2026-12-18: Honored state-specific data in SciML residuals, Jacobians, and mass matrices (C11).
+- 2026-12-18: Tracked SciML cache inputs and added explicit invalidation for mutable data (C12).
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that

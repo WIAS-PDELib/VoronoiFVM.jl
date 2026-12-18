@@ -122,8 +122,8 @@ their own section and are not all equally urgent.
   Test independent states with different data on the same system.
   Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c11`.
 
-- [ ] **C12 — Invalidate the SciML assembly cache when inputs other than `u,t`
-  change.** **Reproduced / inspection.**
+- [x] **C12 — Invalidate the SciML assembly cache when inputs other than `u,t`
+  change.** **Solved.**
   `src/vfvm_diffeq_interface.jl:13–25,123–127,190`:
   `hash((u,value(t)))` excludes parameters, mutable data, boundary conditions,
   and grid/physics revisions. Changing a reaction parameter from `1` to `3`
@@ -132,6 +132,10 @@ their own section and are not all equally urgent.
   clearing `uhash`, and preparation does not force invalidation.
   Introduce an explicit invalidation/versioning contract and test parameter
   callbacks, repeated problems, and mixed use of a state.
+  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c12`.
+  Parameters, boundary arrays, data replacement, physics replacement, and grid
+  rebuilds are tracked. Use `invalidate_diffeq!` for in-place user-data or
+  captured-value changes; rebuild SciML problems after mass/sparsity changes.
 
 - [ ] **C13 — Stop silently ignoring documented physics keywords.**
   **Reproduced.** `src/vfvm_system.jl:209–214,320–340`;

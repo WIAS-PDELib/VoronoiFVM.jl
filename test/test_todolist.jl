@@ -592,6 +592,123 @@ function test_c11()
     return nothing
 end
 
+function check_sciml_cache(state, u, t, diagonal; forcing = zeros(length(u)), new_assembly = true)
+    count = state.history.nd
+    rhs = similar(u)
+    eval_rhs!(rhs, u, state, t)
+    J = copy(VoronoiFVM.SparseArrays.SparseMatrixCSC(state.matrix))
+    eval_jacobian!(J, u, state, t)
+    @test rhs ≈ forcing - diagonal .* u
+    @test Matrix(J) ≈ Matrix(VoronoiFVM.LinearAlgebra.Diagonal(-diagonal))
+    @test state.history.nd == count + Int(new_assembly)
+    return nothing
+end
+
+function test_c12_callbacks()
+    S = VoronoiFVM.SciMLBase
+    for unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], unknown_storage, nparams = 1,
+            reaction = (f, u, node, data) -> (f[1] = parameters(u)[1] * u[1])
+        )
+        state = VoronoiFVM.SystemState(sys; params = [1.0])
+        values = Vector{Float64}[]
+        callback = S.DiscreteCallback(
+            (u, t, integrator) -> t == 0.125,
+            function (integrator)
+                for p in (1.0, 3.0)
+                    integrator.p.params[1] = p
+                    rhs = similar(integrator.u)
+                    eval_rhs!(rhs, integrator.u, integrator.p, integrator.t)
+                    push!(values, rhs)
+                end
+                S.u_modified!(integrator, true)
+                return nothing
+            end
+        )
+        problem = S.ODEProblem(state, unknowns(sys; inival = 1.0), (0.0, 0.25); callback)
+        sol = solve(problem, Rosenbrock23(); tstops = [0.125], abstol = 1.0e-10, reltol = 1.0e-10)
+        @test S.successful_retcode(sol)
+        @test length(values) == 2
+        @test values[2] ≈ 3 .* values[1]
+        @test sol.u[end] ≈ fill(exp(-0.5), 2) rtol = 1.0e-7
+    end
+    return nothing
+end
+
+function test_c12()
+    function reaction!(f, u, node, data)
+        f[1] = (data[] * parameters(u)[1] + VoronoiFVM.time(node)) * u[1]
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], assembly, unknown_storage, nparams = 1,
+            data = Ref(1.0), reaction = reaction!, is_linear = true
+        )
+        state = VoronoiFVM.SystemState(sys; params = [1.0])
+        initial = unknowns(sys; inival = 1.0)
+        u = VoronoiFVM.dofs(initial)
+        prepare_diffeq!(state, u, 0.0)
+        @test state.history.nd == 1
+        check_sciml_cache(state, u, 0.0, fill(0.5, 2); new_assembly = false)
+        check_sciml_cache(state, copy(u), 0.0, fill(0.5, 2); new_assembly = false)
+        state.params[1] = 3.0
+        check_sciml_cache(state, u, 0.0, fill(1.5, 2))
+        check_sciml_cache(state, u, 0.0, fill(1.5, 2); new_assembly = false)
+        check_sciml_cache(state, u, 2.0, fill(2.5, 2))
+        u[1] = 4.0
+        check_sciml_cache(state, u, 2.0, fill(2.5, 2))
+        state.data[] = 2.0
+        @test VoronoiFVM.invalidate_diffeq!(state) === state
+        check_sciml_cache(state, u, 2.0, fill(4.0, 2))
+        state.data = Ref(4.0)
+        check_sciml_cache(state, u, 2.0, fill(7.0, 2))
+        boundary_robin!(sys; species = 1, region = 1, factor = 2.0, value = 5.0)
+        check_sciml_cache(state, u, 2.0, [9.0, 7.0]; forcing = [5.0, 0.0])
+        sys.boundary_values[1, 1] = 7.0
+        check_sciml_cache(state, u, 2.0, [9.0, 7.0]; forcing = [7.0, 0.0])
+        boundary_neumann!(sys, 1, 1, 0.0)
+        check_sciml_cache(state, u, 2.0, fill(7.0, 2))
+        physics!(sys; reaction = (f, u, node, data) -> (f[1] = 2 * parameters(u)[1] * u[1]))
+        check_sciml_cache(state, u, 2.0, fill(3.0, 2))
+        sys.grid[VoronoiFVM.ExtendableGrids.Coordinates] .*= 2.0
+        update_grid!(sys)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        VoronoiFVM.evaluate_residual_and_jacobian!(
+            state, initial; params = [8.0], t = 5.0
+        )
+        @test iszero(state.uhash)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        solved = solve!(state; inival = 1.0, params = state.params, verbose = "")
+        @test all(iszero, VoronoiFVM.dofs(solved))
+        @test iszero(state.uhash)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        prepare_diffeq!(state, u, 2.0)
+        @test state.history.nd == 1
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
+        for _ in 1:2
+            VoronoiFVM.SciMLBase.ODEProblem(state, initial, (2.0, 2.25))
+            @test state.history.nd == 1
+            check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
+        end
+        fail = Ref(true)
+        physics!(
+            sys; reaction = function (f, u, node, data)
+                fail[] && throw(DomainError(u[1], "intentional assembly failure"))
+                f[1] = 2 * parameters(u)[1] * u[1]
+                return nothing
+            end
+        )
+        @test_throws DomainError eval_rhs!(similar(u), u, state, 2.0)
+        @test iszero(state.uhash)
+        fail[] = false
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+    end
+    test_c12_callbacks()
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -631,6 +748,9 @@ function runtests()
     end
     @testset "C11: state-specific SciML data" begin
         test_c11()
+    end
+    @testset "C12: SciML cache invalidation" begin
+        test_c12()
     end
     return true
 end

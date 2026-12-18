@@ -75,7 +75,7 @@ mutable struct SystemState{
     params::Vector{Tp}
 
     """
-    Hash of the latest unknown vector for which assembly was performed.
+    Hash of the latest SciML assembly inputs; zero marks an invalid cache.
     """
     uhash::UInt64
 
@@ -84,6 +84,27 @@ mutable struct SystemState{
     """
     history::Union{DiffEqHistory, Nothing}
 
+end
+
+
+"""
+    invalidate_diffeq!(state)
+
+Invalidate the cached SciML residual and Jacobian and return `state`.
+
+Call this after mutating user data, physics fields, or callback-captured values
+in place, or directly modifying assembly work arrays. Parameter and
+boundary-array values, data replacement, [`physics!`](@ref), and [`update_grid!`](@ref) are tracked
+automatically. Built-in state solves/evaluations and [`prepare_diffeq!`](@ref)
+also invalidate the cache automatically.
+
+This does not update an existing `ODEFunction`'s constant mass matrix or
+Jacobian prototype. Rebuild the `ODEFunction`/`ODEProblem` when storage,
+geometry, or sparsity changes; recreate the state if its DOF layout changes.
+"""
+function invalidate_diffeq!(state::SystemState)
+    state.uhash = zero(UInt64)
+    return state
 end
 
 
