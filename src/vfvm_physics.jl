@@ -173,7 +173,7 @@ mutable struct Physics{
     outflowboundaries::Vector{Int}
 
     """
-    Generic operator  `generic_operator(f,u,sys)`. 
+    Generic operator `generic_operator(f,u,sys,data)`.
     This operator acts on the full solution `u` of a system. Sparsity
     is detected automatically  unless `generic_operator_sparsity` is given.
     """
@@ -209,22 +209,23 @@ Physics(; data=nothing,
           bstorage=nofunc,
           boutflow=nofunc,
           outflowboundaries=Int[],
-          generic=nofunc,
-          generic_sparsity=nofunc)
+          generic_operator=nofunc,
+          generic_operator_sparsity=nofunc)
 ````
 
 Construct a physics callback collection.
 
 The callback keywords correspond to the fields of [`Physics`](@ref):
-`bflux` is the boundary-edge flux, and `generic`/`generic_sparsity` initialize
-`generic_operator` and `generic_operator_sparsity`. Unspecified callbacks are
-the no-op `nofunc`, except `storage`, which defaults to `default_storage`,
-i.e. unit storage. `data` is passed to every
+`bflux` is the boundary-edge flux. The legacy names `generic` and
+`generic_sparsity` are aliases for `generic_operator` and
+`generic_operator_sparsity`; conflicting alias values raise `ArgumentError`.
+Unspecified callbacks are the no-op `nofunc`, except `storage`, which defaults
+to `default_storage`, i.e. unit storage. `data` is passed to every
 callback, and `outflowboundaries` lists the boundary regions on which
 `boutflow` is evaluated.
 
-Additional keywords are accepted for compatibility but are currently
-ignored. For how the callbacks are used during assembly, see
+Unsupported keywords emit a warning and are ignored for compatibility.
+For how the callbacks are used during assembly, see
 [`VoronoiFVM.System(grid::ExtendableGrid; kwargs...)`](@ref).
 """
 function Physics(;
@@ -242,8 +243,17 @@ function Physics(;
         outflowboundaries::Vector{Int} = Int[],
         generic::Function = nofunc,
         generic_sparsity::Function = nofunc,
+        generic_operator::Function = generic,
+        generic_operator_sparsity::Function = generic_sparsity,
         kwargs...
     )
+    if generic !== nofunc && generic !== generic_operator
+        throw(ArgumentError("conflicting generic and generic_operator callbacks"))
+    end
+    if generic_sparsity !== nofunc && generic_sparsity !== generic_operator_sparsity
+        throw(ArgumentError("conflicting generic_sparsity and generic_operator_sparsity callbacks"))
+    end
+    _warn_unsupported_kwargs("Physics", keys(kwargs))
     return Physics(
         flux,
         storage,
@@ -256,8 +266,8 @@ function Physics(;
         bstorage,
         boutflow,
         outflowboundaries,
-        generic,
-        generic_sparsity,
+        generic_operator,
+        generic_operator_sparsity,
         data,
     )
 end

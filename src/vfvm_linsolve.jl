@@ -10,7 +10,9 @@ Solve `A*u=b` through a cached LinearSolve problem.
 
 `state.linear_cache` is created on the first call and reinitialized on later
 calls. Setup and solve times, factorization count, and linear iteration count
-are accumulated in `nlhistory`. If `control.handle_exceptions=true`, solver
+are accumulated in `nlhistory`. Reported failures are rejected before copying
+the solution into `u`. `ReturnCode.Default` is allowed for solvers that do not
+provide a status, such as Sparspak. If `control.handle_exceptions=true`, solver
 failures are wrapped in `LinearSolverError`; interrupts are always rethrown.
 """
 function _solve_linear!(u, state, nlhistory, control, method_linear, A, b, reuse_precs)
@@ -56,6 +58,10 @@ function _solve_linear!(u, state, nlhistory, control, method_linear, A, b, reuse
         local sol
         nlhistory.tlinsolve_solve += @elapsed begin
             sol = LinearSolve.solve!(state.linear_cache)
+        end
+        # Some direct solvers leave the status unspecified (Default).
+        if sol.retcode != SciMLBase.ReturnCode.Default && !SciMLBase.successful_retcode(sol)
+            error("Linear solver failed with return code $(sol.retcode)")
         end
         u .= sol.u
         nlhistory.nlin = sol.iters

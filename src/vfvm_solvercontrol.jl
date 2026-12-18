@@ -166,6 +166,7 @@ Base.@kwdef mutable struct SolverControl
 
     """
     Minimal parameter step size.
+    A target interval may end with a shorter step.
     """
     Δp_min::Float64 = 1.0e-3
 
@@ -191,6 +192,7 @@ Base.@kwdef mutable struct SolverControl
 
     """
     Minimal time step size. Reaching it can abort step-size reduction.
+    A target interval may end with a shorter step.
     """
     Δt_min::Float64 = 1.0e-3
 
@@ -220,7 +222,7 @@ Base.@kwdef mutable struct SolverControl
     """
     Accept the first step at `Δt_min`/`Δp_min` even if the update-size
     rejection criterion would reject it, provided the nonlinear solve itself
-    converged.
+    converged. This also applies to a shorter first step clipped to a target.
     """
     force_first_step::Bool = false
 
@@ -234,8 +236,7 @@ Base.@kwdef mutable struct SolverControl
     Handle exceptions during transient solver and parameter embedding. 
     If `true`, exceptions in Newton solves are caught, the embedding resp. time step is lowered, 
     and solution is retried. Moreover, if embedding or time stepping fails (e.g. due to reaching
-    minimal step size), a warning is issued, and a solution is returned with all steps calculated
-    so far.
+    minimal step size), a warning is issued, and only accepted steps are returned.
 
     Otherwise (by default) errors are thrown.
     """
@@ -243,7 +244,8 @@ Base.@kwdef mutable struct SolverControl
 
     """
     If true, store every accepted time/embedding step. If false, store only
-    one result per target interval in `times`/`embed`.
+    one result per target interval in `times`/`embed`, plus the last accepted
+    state if an interval ends prematurely after making progress.
     """
     store_all::Bool = true
 
@@ -278,7 +280,8 @@ Base.@kwdef mutable struct SolverControl
     post::Function = function (sol, oldsol, t, Δt) end
 
     """
-    Function `sample(sol,t)` to be called for each `t in times[2:end]`
+    Function `sample(sol,t)` called after reaching each target in `times[2:end]`
+    (or `embed[2:end]`), but not for an incomplete interval.
     """
     sample::Function = function (sol, t) end
 
@@ -350,8 +353,8 @@ Configure `control` for fixed time steps of size `Δt`.
 
 The nominal, minimum, and maximum step sizes are all set to `Δt`, and
 update-based step rejection is disabled by setting `Δu_opt` to `floatmax()`.
-With the default `grow=1`, every accepted step uses `Δt`. The `grow` value is
-stored in `Δt_grow`; steps cannot grow beyond `Δt`.
+With the default `grow=1`, steps use `Δt` unless shortened to hit a target
+time. The `grow` value is stored in `Δt_grow`; steps cannot grow beyond `Δt`.
 """
 function fixed_timesteps!(control, Δt; grow = 1.0)
     control.Δt = Δt

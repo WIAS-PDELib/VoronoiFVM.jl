@@ -235,6 +235,7 @@ export measurement_derivative
 
 include("vfvm_diffeq_interface.jl")
 export eval_rhs!, eval_jacobian!, mass_matrix, prepare_diffeq!
+export invalidate_diffeq!
 
 include("gridvisualize.jl")
 export plothistory

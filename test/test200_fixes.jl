@@ -1,0 +1,874 @@
+module test_fixes
+
+using Test
+using VoronoiFVM
+using OrdinaryDiffEqRosenbrock: Rosenbrock23
+
+function assemble!(state, u, uold; params = state.params, tstep = 1.0)
+    VoronoiFVM.eval_and_assemble(
+        state.system, u, uold, state.residual, state.matrix,
+        state.generic_matrix, state.dudp, 0.0, tstep, 0.0, state.data, params
+    )
+    return copy(VoronoiFVM.dofs(state.residual))
+end
+
+function parameter_derivatives(state, u, uold; tstep = 0.25)
+    assemble!(state, u, uold; tstep)
+    actual = hcat([copy(VoronoiFVM.dofs(du)) for du in state.dudp]...)
+    finite_difference = similar(actual)
+    h = 1.0e-6
+    for j in eachindex(state.params)
+        plus = copy(state.params)
+        minus = copy(state.params)
+        plus[j] += h
+        minus[j] -= h
+        finite_difference[:, j] .= (
+            assemble!(state, u, uold; params = plus, tstep) -
+                assemble!(state, u, uold; params = minus, tstep)
+        ) / (2 * h)
+    end
+    @test actual ≈ finite_difference rtol = 1.0e-8 atol = 1.0e-7
+    return actual
+end
+
+# C01: Verify that edge reactions assemble consistently with the same
+# nonsymmetric signs in residual and Jacobian for all assembly/storage modes.
+function test_c01()
+    function edgereaction!(f, u, edge, data)
+        f[1] = 2 * u[1, 1] + 3 * u[2, 1] + 5 * u[1, 2] + 7 * u[2, 2]
+        f[2] = 11 * u[1, 1] + 13 * u[2, 1] + 17 * u[1, 2] + 19 * u[2, 2]
+        return nothing
+    end
+    expected = [
+        2 3 5 7
+        11 13 17 19
+        2 3 5 7
+        11 13 17 19
+    ]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], edgereaction = edgereaction!,
+            assembly, unknown_storage
+        )
+        u = unknowns(sys)
+        VoronoiFVM.dofs(u) .= 1:4
+        residual, matrix = evaluate_residual_and_jacobian(sys, u)
+        @test Matrix(matrix) == expected
+        @test VoronoiFVM.dofs(residual) ≈ expected * VoronoiFVM.dofs(u)
+    end
+    return nothing
+end
+
+# C02: Check that old boundary storage values preserve both species values
+# and parameters, avoiding parameter-tail corruption or shape errors.
+function test_c02()
+    function bstorage!(f, u, node, data)
+        p = parameters(u)[1]
+        for i in eachindex(f)
+            f[i] = p * i * u[i]^2
+        end
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse), nspec in (1, 2)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = collect(1:nspec), bstorage = bstorage!,
+            nparams = 1, assembly, unknown_storage
+        )
+        state = VoronoiFVM.SystemState(sys; params = [5.0])
+        u = unknowns(sys; inival = 3.0)
+        uold = unknowns(sys; inival = 2.0)
+        expected = [0.5 + 25 * i for i in 1:nspec, j in 1:2]
+        @test assemble!(state, u, uold) ≈ vec(expected)
+        @test all(iszero, assemble!(state, u, u))
+    end
+    return nothing
+end
+
+# C03 (storage): Compare assembled parameter derivatives with finite
+# differences for bulk and boundary storage, including old-time terms.
+function test_c03_storage()
+    function storage!(f, u, node, data)
+        p = parameters(u)
+        f[1] = p[1] * u[1]^2 + p[2] * u[2]
+        f[2] = p[2] * u[2]^2 + p[1] * u[1]
+        return nothing
+    end
+    difference = [8 2; 2 12; 21 3; 3 27]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse), callback in (:storage, :bstorage)
+        physics = NamedTuple{(callback,)}((storage!,))
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], nparams = 2,
+            assembly, unknown_storage, physics...
+        )
+        state = VoronoiFVM.SystemState(sys; params = [2.0, 3.0])
+        u = unknowns(sys)
+        uold = unknowns(sys)
+        VoronoiFVM.dofs(u) .= [3.0, 4.0, 5.0, 6.0]
+        VoronoiFVM.dofs(uold) .= [1.0, 2.0, 2.0, 3.0]
+        weight = callback == :storage ? 0.5 : 1.0
+        @test parameter_derivatives(state, u, uold) ≈ 4 * weight * difference
+        @test all(iszero, assemble!(state, u, u))
+        @test all(du -> all(iszero, VoronoiFVM.dofs(du)), state.dudp)
+        @test all(iszero, parameter_derivatives(state, u, uold; tstep = Inf))
+    end
+    return nothing
+end
+
+# C03 (outflow): Check parameter derivatives and endpoint signs of outflow
+# boundary contributions in both orientations and at steady state.
+function test_c03_outflow()
+    function boutflow!(f, u, edge, data)
+        p = parameters(u)
+        f[1] = p[1] * u[1, 1] + p[2] * u[2, 2]
+        f[2] = p[2] * u[2, 1] + p[1] * u[1, 2]
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse), region in (1, 2)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], nparams = 2,
+            boutflow = boutflow!, outflowboundaries = [region],
+            assembly, unknown_storage
+        )
+        state = VoronoiFVM.SystemState(sys; params = [2.0, 3.0])
+        u = unknowns(sys)
+        VoronoiFVM.dofs(u) .= 1:4
+        expected = zeros(4, 2)
+        if region == 1
+            expected[1:2, :] .= [1 4; 3 2]
+        else
+            expected[3:4, :] .= [-1 -4; -3 -2]
+        end
+        @test parameter_derivatives(state, u, u; tstep = Inf) ≈ expected
+    end
+    return nothing
+end
+
+function scalar_system(; kwargs...)
+    function reaction!(f, u, node, data)
+        f[1] = u[1] - embedparam(node)
+        return nothing
+    end
+    return VoronoiFVM.System(
+        [0.0, 1.0]; species = [1], reaction = reaction!, is_linear = true, kwargs...
+    )
+end
+
+# C04: Confirm that every target or embedding interval clips the step to its
+# endpoint and to configured step-size bounds, including fixed-step mode.
+function test_c04()
+    for unknown_storage in (:dense, :sparse), transient in (true, false), fixed in (false, true)
+        steps = Float64[]
+        control = SolverControl(
+            verbose = "", Δu_opt = 100.0,
+            Δt = 0.3, Δt_min = 0.01, Δt_max = 0.03,
+            Δp = 0.3, Δp_min = 0.01, Δp_max = 0.03,
+            post = function (u, uold, t, dt)
+                dt > 0 && push!(steps, dt)
+                return nothing
+            end
+        )
+        if fixed
+            fixed_timesteps!(control, 0.1)
+            control.Δp = control.Δp_min = control.Δp_max = 0.1
+        end
+        targets = fixed ? [0.0, 0.05, 0.06, 0.2] : [0.0, 0.08, 0.081, 0.15]
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sys = scalar_system(; unknown_storage)
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t[end] ≈ targets[end]
+        @test all(t -> any(s -> isapprox(s, t), sol.t), targets)
+        @test all(dt -> 0 < dt <= (fixed ? 0.1 : 0.03) + 1.0e-14, steps)
+        expected = transient ? prod(dt -> 1 / (1 + dt), steps) : targets[end]
+        @test all(isapprox.(sol.u[end], expected))
+    end
+    return nothing
+end
+
+# C05: Verify stored solution times and sampling callbacks use accepted
+# timestamps and matching values for both store_all settings.
+function test_c05()
+    targets = [0.0, 0.2, 0.3]
+    for unknown_storage in (:dense, :sparse), transient in (true, false), store_all in (false, true)
+        sample_times = Float64[]
+        sample_values = Float64[]
+        control = SolverControl(;
+            verbose = "", store_all, Δu_opt = 100.0,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            sample = function (u, t)
+                push!(sample_times, t)
+                push!(sample_values, u[1, 1])
+                return nothing
+            end
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t ≈ (store_all ? [0.0, 0.1, 0.2, 0.3] : targets)
+        @test sample_times ≈ targets[2:end]
+        @test sample_values ≈ (transient ? [1 / 1.1^2, 1 / 1.1^3] : targets[2:end])
+        for (i, t) in enumerate(sol.t)
+            expected = transient ? 1 / 1.1^round(Int, t / 0.1) : t
+            @test all(isapprox.(sol.u[i], expected))
+        end
+    end
+    return nothing
+end
+
+# C06: Check that rejected and failed trial steps never appear in accepted
+# output, sampling callbacks, or histories, and that forced first steps work.
+function test_c06()
+    for unknown_storage in (:dense, :sparse), transient in (true, false),
+            store_all in (false, true), failure in (:rejection, :exception),
+            phase in (:first, :partial, :after_target)
+        limit = phase == :first ? 0.0 : 0.15
+        targets = phase == :first ? [0.0, 0.05] :
+            phase == :partial ? [0.0, 0.3] : [0.0, 0.1, 0.3]
+        sample_times = Float64[]
+        accepted_times = Float64[]
+        control = SolverControl(;
+            verbose = "", store_all, handle_exceptions = true, log = true,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            delta = (sys, u, uold, t, dt) -> failure == :rejection && t > limit ? 1.0 : 0.0,
+            pre = function (u, t)
+                if failure == :exception && t > limit
+                    u .= 1234.0
+                    error("intentional trial failure")
+                end
+                return nothing
+            end,
+            post = function (u, uold, t, dt)
+                dt > 0 && push!(accepted_times, t)
+                return nothing
+            end,
+            sample = (u, t) -> push!(sample_times, t)
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = targets) : (; embed = targets)
+        sol = redirect_stdout(devnull) do
+            solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        end
+        expected_times = phase == :first ? [0.0] : [0.0, 0.1]
+        expected_value = transient ? (phase == :first ? 1.0 : 1 / 1.1) :
+            (phase == :first ? 0.0 : 0.1)
+        @test sol.t == expected_times
+        @test length(sol.u) == length(expected_times)
+        @test all(diff(sol.t) .> 0)
+        @test all(isapprox.(sol.u[end], expected_value))
+        @test sample_times == (phase == :after_target ? [0.1] : Float64[])
+        @test accepted_times == expected_times[2:end]
+        @test sol.history.times == (transient ? accepted_times : [0.0; accepted_times])
+    end
+    for unknown_storage in (:dense, :sparse), transient in (true, false)
+        control = SolverControl(
+            verbose = "", store_all = false, force_first_step = true,
+            Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1,
+            Δp = 0.1, Δp_min = 0.1, Δp_max = 0.1,
+            delta = (sys, u, uold, t, dt) -> 1.0
+        )
+        sys = scalar_system(; unknown_storage)
+        evolution = transient ? (; times = [0.0, 0.05]) : (; embed = [0.0, 0.05])
+        sol = solve(sys; inival = transient ? 1.0 : 0.0, control, evolution...)
+        @test sol.t == [0.0, 0.05]
+        @test all(isapprox.(sol.u[end], transient ? 1 / 1.05 : 0.05))
+    end
+    return nothing
+end
+
+# C16: Ensure initialization and solves use supplied time, embedding, params,
+# and data, and store initialized Dirichlet values without mutating input data.
+function test_c16()
+    function bcondition!(f, u, node, data)
+        p = parameters(u)
+        parameter = isempty(p) ? -100.0 : p[1]
+        value = VoronoiFVM.time(node) + 10 * embedparam(node) + parameter + data
+        boundary_dirichlet!(f, u, node; species = 1, value)
+        return nothing
+    end
+    function storage!(f, u, node, data)
+        f[1] = u[1]
+        f[2] = u[1] + u[2]
+        return nothing
+    end
+    for unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], nparams = 1, data = 1.0,
+            bcondition = bcondition!, storage = storage!, is_linear = true,
+            unknown_storage
+        )
+        state = VoronoiFVM.SystemState(sys; data = 3.0, params = [5.0])
+        u = unknowns(sys)
+        VoronoiFVM.evaluate_residual_and_jacobian!(
+            state, u; t = 2.0, embed = 0.4, params = [5.0], init_dirichlet = true
+        )
+        @test all(isapprox.(u[1, :], 14.0))
+        @test all(iszero, u[2, :])
+        @test all(iszero, VoronoiFVM.dofs(state.residual))
+        u .= 0
+        residual, _ = evaluate_residual_and_jacobian(
+            sys, u; t = 2.0, embed = 0.4, params = [5.0], init_dirichlet = true
+        )
+        @test all(isapprox.(u[1, :], 12.0))
+        @test all(iszero, VoronoiFVM.dofs(residual))
+
+        for targets in ([2.0], [2.0, 2.1])
+            inival = unknowns(sys; inival = 0.0)
+            sol = solve(
+                sys; inival, times = targets, params = [3.0], data = 0.25,
+                verbose = "", Δt = 0.1, Δt_min = 0.1, Δt_max = 0.1, Δu_opt = 100.0
+            )
+            @test sol.t == targets
+            @test all(isapprox.(sol.u[1][1, :], 5.25))
+            @test all(iszero, sol.u[1][2, :])
+            @test all(isapprox.(sol.u[end][1, :], targets[end] + 3.25))
+            # Coupled storage must use the initialized Dirichlet values at the old time.
+            @test all(isapprox.(sol.u[end][2, :], targets[1] - targets[end]))
+            @test all(iszero, VoronoiFVM.dofs(inival))
+        end
+    end
+    sys = VoronoiFVM.System([0.0, 1.0]; species = [1])
+    enable_boundary_species!(sys, 2, [1])
+    inival = unknowns(sys; inival = 7.0)
+    sol = solve(sys; inival, times = [2.0], verbose = "")
+    @test sol.u[1][2, 1] == 7.0
+    @test sol.u[1][2, 2] == 0.0
+    @test inival[2, 2] == 7.0
+    return nothing
+end
+
+# C07: Verify impedance storage linearization uses the actual state,
+# parameters, and boundary geometry for nonlinear and boundary storage.
+function test_c07()
+    coefficient(u) = isempty(parameters(u)) ? 1.0 : parameters(u)[1]
+    function storage!(f, u, node, data)
+        p = coefficient(u)
+        f[1] = p * u[1]^2 + u[2]
+        f[2] = 3 * u[1] + p * u[2]^2
+        return nothing
+    end
+    function bstorage!(f, u, node::VoronoiFVM.BNode, data)
+        p = coefficient(u)
+        f[1] = node.region * (p * u[1]^2 + 2 * u[2])
+        f[2] = node.region * (3 * u[1] + u[2]^2)
+        return nothing
+    end
+    values = [1.0 2.0 4.0; 3.0 5.0 7.0]
+    volumes = [0.125, 0.5, 0.375]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            parameterized in (false, true), boundary in (false, true)
+        p = parameterized ? 2.5 : 1.0
+        sys = VoronoiFVM.System(
+            [0.0, 0.25, 1.0]; species = [1, 2], assembly, unknown_storage,
+            nparams = parameterized ? 1 : 0, reaction = (f, u, node, data) -> (f .= u),
+            storage = storage!, bstorage = boundary ? bstorage! : VoronoiFVM.nofunc
+        )
+        u = unknowns(sys)
+        u .= values
+        expected = zeros(6, 6)
+        for i in 1:3
+            indices = (2 * i - 1):(2 * i)
+            expected[indices, indices] .= volumes[i] .* [
+                2 * p * values[1, i] 1
+                3 2 * p * values[2, i]
+            ]
+            if boundary && i != 2
+                region = i == 1 ? 1 : 2
+                expected[indices, indices] .+= region .* [
+                    2 * p * values[1, i] 2
+                    3 2 * values[2, i]
+                ]
+            end
+        end
+        for _ in 1:2
+            @test Matrix(VoronoiFVM.ImpedanceSystem(sys, u; λ0 = p).storderiv) ≈ expected
+        end
+        @test u == values
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], assembly, unknown_storage,
+            storage = (f, u, node, data) -> (f[1] = (u[1] - 3)^2)
+        )
+        u = unknowns(sys; inival = 3.0)
+        @test all(iszero, VoronoiFVM.ImpedanceSystem(sys, u).storderiv)
+    end
+    return nothing
+end
+
+# C08: Check nonsymmetric impedance storage is not transposed and harmonic
+# solves preserve matrix sparsity structure across repeated frequencies.
+function test_c08()
+    function storage!(f, u, node, data)
+        f[1] = u[1] + 2 * u[2]
+        f[2] = 3 * u[2]
+        return nothing
+    end
+    function reaction!(f, u, node, data)
+        f[1] = 4 * u[1]
+        f[2] = 5 * u[2]
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 0.25, 1.0]; species = [1, 2], assembly, unknown_storage,
+            storage = storage!, reaction = reaction!
+        )
+        impedance_system = VoronoiFVM.ImpedanceSystem(sys, unknowns(sys))
+        mass = zeros(6, 6)
+        for (i, volume) in enumerate((0.125, 0.5, 0.375))
+            indices = (2 * i - 1):(2 * i)
+            mass[indices, indices] .= volume .* [1 2; 0 3]
+        end
+        @test Matrix(impedance_system.storderiv) ≈ mass
+        stationary = Matrix(impedance_system.matrix)
+        rowindices = copy(impedance_system.matrix.rowval)
+        colpointers = copy(impedance_system.matrix.colptr)
+        rhs = Float64.(1:6)
+        VoronoiFVM.dofs(impedance_system.F) .= rhs
+        u = unknowns(impedance_system)
+        for frequency in (0.0, 0.5, 2.0, 0.5, 0.0)
+            expected = stationary + im * frequency * mass
+            expected_solution = expected \ rhs
+            solve!(u, impedance_system, frequency)
+            @test Matrix(impedance_system.matrix) ≈ expected
+            @test VoronoiFVM.dofs(u) ≈ expected_solution
+            @test expected * VoronoiFVM.dofs(u) ≈ rhs
+            @test impedance_system.matrix.rowval == rowindices
+            @test impedance_system.matrix.colptr == colpointers
+        end
+    end
+    return nothing
+end
+
+# C09: Ensure unsuccessful linear solver return codes are rejected before
+# accepting updates, while direct solvers with Default status remain accepted.
+function test_c09()
+    function flux!(f, u, edge, data)
+        f[1] = u[1, 1] - u[1, 2]
+        return nothing
+    end
+    function reaction!(f, u, node, data)
+        f[1] = (1 + 10 * node[1]) * u[1]
+        return nothing
+    end
+    function caught_exception(f)
+        return redirect_stdout(devnull) do
+            try
+                f()
+                nothing
+            catch err
+                err isa InterruptException && rethrow()
+                err
+            end
+        end
+    end
+    for unknown_storage in (:dense, :sparse), is_linear in (false, true),
+            handle_exceptions in (false, true)
+        sys = VoronoiFVM.System(
+            [0.0, 0.5, 1.0]; species = [1], unknown_storage, is_linear,
+            flux = flux!, reaction = reaction!
+        )
+        state = VoronoiFVM.SystemState(sys)
+        VoronoiFVM.evaluate_residual_and_jacobian!(state, unknowns(sys; inival = 1.0))
+        rhs = copy(VoronoiFVM.dofs(state.residual))
+        problem = VoronoiFVM.LinearSolve.LinearProblem(VoronoiFVM.canonical_matrix(state.matrix), rhs)
+        method = VoronoiFVM.LinearSolve.KrylovJL_GMRES()
+        failed = VoronoiFVM.LinearSolve.solve(
+            problem, method; maxiters = 1, abstol = 0.0, reltol = 1.0e-14, verbose = false
+        )
+        @test failed.retcode == VoronoiFVM.SciMLBase.ReturnCode.MaxIters
+        @test !VoronoiFVM.SciMLBase.successful_retcode(failed)
+        control = SolverControl(;
+            verbose = "", handle_exceptions, method_linear = method, maxiters = 2,
+            maxiters_linear = 1, abstol_linear = 0.0, reltol_linear = 1.0e-14
+        )
+        update = fill(1234.0, num_dof(sys))
+        err = caught_exception() do
+            VoronoiFVM._solve_linear!(
+                update, state, NewtonSolverHistory(), control, method,
+                state.matrix, rhs, false
+            )
+        end
+        @test err isa (handle_exceptions ? VoronoiFVM.LinearSolverError : ErrorException)
+        if !handle_exceptions
+            @test err isa Exception && occursin("MaxIters", sprint(showerror, err))
+        end
+        @test all(==(1234.0), update)
+        state = VoronoiFVM.SystemState(sys)
+        VoronoiFVM.dofs(state.update) .= 1234.0
+        err = caught_exception() do
+            solve!(state; inival = 1.0, control)
+        end
+        @test err isa (handle_exceptions ? VoronoiFVM.LinearSolverError : ErrorException)
+        @test all(==(1234.0), VoronoiFVM.dofs(state.update))
+    end
+    for unknown_storage in (:dense, :sparse), is_linear in (false, true),
+            method in (
+                VoronoiFVM.LinearSolve.KrylovJL_GMRES(),
+                VoronoiFVM.LinearSolve.UMFPACKFactorization(),
+                VoronoiFVM.LinearSolve.SparspakFactorization(),
+            )
+        sys = VoronoiFVM.System(
+            [0.0, 0.5, 1.0]; species = [1], unknown_storage, is_linear,
+            flux = flux!, reaction = reaction!
+        )
+        state = VoronoiFVM.SystemState(sys)
+        for inival in (1.0, 2.0)
+            u = solve!(
+                state; inival, verbose = "", method_linear = method, maxiters_linear = 10,
+                abstol_linear = 1.0e-12, reltol_linear = 1.0e-12
+            )
+            @test all(x -> abs(x) < 1.0e-10, VoronoiFVM.dofs(u))
+            result = VoronoiFVM.LinearSolve.solve!(state.linear_cache)
+            @test VoronoiFVM.SciMLBase.successful_retcode(result) ||
+                result.retcode == VoronoiFVM.SciMLBase.ReturnCode.Default
+        end
+    end
+    return nothing
+end
+
+# C10: Verify SciML callbacks are forwarded through ODEProblem's callback
+# keyword and invoked correctly for both System and SystemState targets.
+function test_c10()
+    S = VoronoiFVM.SciMLBase
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            use_state in (false, true)
+        sys = VoronoiFVM.System([0.0, 1.0]; species = [1], assembly, unknown_storage)
+        target = use_state ? VoronoiFVM.SystemState(sys) : sys
+        initial = unknowns(sys; inival = 1.0)
+        calls = Ref(0)
+        callback = S.DiscreteCallback(
+            (u, t, integrator) -> t == 0.125,
+            function (integrator)
+                calls[] += 1
+                integrator.u .= 2.0
+                return nothing
+            end
+        )
+        problem = S.ODEProblem(target, initial, (0.0, 0.25); callback)
+        @test problem.problem_type !== callback
+        @test haskey(problem.kwargs, :callback)
+        if haskey(problem.kwargs, :callback)
+            @test problem.kwargs[:callback] === callback
+        end
+        sol = solve(problem, Rosenbrock23(); tstops = [0.125], abstol = 1.0e-9, reltol = 1.0e-9)
+        @test S.successful_retcode(sol)
+        @test calls[] == 1
+        @test sol.u[end] ≈ [2.0, 2.0]
+        @test all(==(1.0), VoronoiFVM.dofs(initial))
+        default_problem = S.ODEProblem(target, initial, (0.0, 0.25))
+        default_sol = solve(default_problem, Rosenbrock23())
+        @test S.successful_retcode(default_sol)
+        @test default_sol.u[end] ≈ [1.0, 1.0]
+    end
+    return nothing
+end
+
+# C11: Check SciML residuals, Jacobians, and mass matrices honor state-specific
+# data independently for different states sharing one underlying system.
+function test_c11()
+    function storage!(f, u, node, data)
+        f[1] = data * u[1] + 2 * u[2]
+        f[2] = 3 * u[1] + 2 * data * u[2]
+        return nothing
+    end
+    function bstorage!(f, u, node, data)
+        f[1] = node.region * data * u[1]
+        f[2] = node.region * data * (u[1] + u[2])
+        return nothing
+    end
+    values = [1.0 3.0; 2.0 4.0]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            boundary in (false, true)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], assembly, unknown_storage, data = 1.0,
+            reaction = (f, u, node, data) -> (f .= data .* u),
+            storage = storage!, bstorage = boundary ? bstorage! : VoronoiFVM.nofunc
+        )
+        u = unknowns(sys)
+        u .= values
+        states = [VoronoiFVM.SystemState(sys; data = data) for data in (3.0, 7.0)]
+        push!(states, similar(states[1]; data = 9.0))
+        for state in states
+            data = state.data
+            f = VoronoiFVM.SciMLBase.ODEFunction(state; jacval = u)
+            rhs = zeros(4)
+            f(rhs, VoronoiFVM.dofs(u), state, 0.0)
+            J = copy(VoronoiFVM.SparseArrays.SparseMatrixCSC(state.matrix))
+            f.jac(J, VoronoiFVM.dofs(u), state, 0.0)
+            expected = zeros(4, 4)
+            for i in 1:2
+                indices = (2 * i - 1):(2 * i)
+                expected[indices, indices] .= 0.5 .* [data 2; 3 2 * data]
+                if boundary
+                    expected[indices, indices] .+= i * data .* [1 0; 1 1]
+                end
+            end
+            @test rhs ≈ -0.5 * data .* vec(values)
+            @test Matrix(J) ≈ Matrix(VoronoiFVM.LinearAlgebra.Diagonal(fill(-0.5 * data, 4)))
+            @test Matrix(f.mass_matrix) ≈ expected
+            @test Matrix(VoronoiFVM.mass_matrix(state)) ≈ expected
+            @test sys.physics.data == 1.0
+        end
+        rhs = zeros(4)
+        eval_rhs!(rhs, VoronoiFVM.dofs(u), states[1], 0.0)
+        @test rhs ≈ -1.5 .* vec(values)
+    end
+    return nothing
+end
+
+# Helper for C12: evaluate RHS and Jacobian and check values plus whether
+# assembly was reused or refreshed.
+function check_sciml_cache(state, u, t, diagonal; forcing = zeros(length(u)), new_assembly = true)
+    count = state.history.nd
+    rhs = similar(u)
+    eval_rhs!(rhs, u, state, t)
+    J = copy(VoronoiFVM.SparseArrays.SparseMatrixCSC(state.matrix))
+    eval_jacobian!(J, u, state, t)
+    @test rhs ≈ forcing - diagonal .* u
+    @test Matrix(J) ≈ Matrix(VoronoiFVM.LinearAlgebra.Diagonal(-diagonal))
+    @test state.history.nd == count + Int(new_assembly)
+    return nothing
+end
+
+# C12 (callbacks): Confirm an ODE callback changing state parameters triggers
+# cache invalidation so subsequent RHS evaluations see the new parameters.
+function test_c12_callbacks()
+    S = VoronoiFVM.SciMLBase
+    for unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], unknown_storage, nparams = 1,
+            reaction = (f, u, node, data) -> (f[1] = parameters(u)[1] * u[1])
+        )
+        state = VoronoiFVM.SystemState(sys; params = [1.0])
+        values = Vector{Float64}[]
+        callback = S.DiscreteCallback(
+            (u, t, integrator) -> t == 0.125,
+            function (integrator)
+                for p in (1.0, 3.0)
+                    integrator.p.params[1] = p
+                    rhs = similar(integrator.u)
+                    eval_rhs!(rhs, integrator.u, integrator.p, integrator.t)
+                    push!(values, rhs)
+                end
+                if isdefined(S, :derivative_discontinuity!)
+                    S.derivative_discontinuity!(integrator, true)
+                else
+                    S.u_modified!(integrator, true)
+                end
+                return nothing
+            end
+        )
+        problem = S.ODEProblem(state, unknowns(sys; inival = 1.0), (0.0, 0.25); callback)
+        sol = solve(problem, Rosenbrock23(); tstops = [0.125], abstol = 1.0e-10, reltol = 1.0e-10)
+        @test S.successful_retcode(sol)
+        @test length(values) == 2
+        @test values[2] ≈ 3 .* values[1]
+        @test sol.u[end] ≈ fill(exp(-0.5), 2) rtol = 1.0e-7
+    end
+    return nothing
+end
+
+# C12: Verify SciML cache invalidation tracks state inputs such as u, time,
+# params, data, boundaries, physics, and grid changes, including mixed solves,
+# explicit invalidation, failed assembly, and repeated problem construction.
+function test_c12()
+    function reaction!(f, u, node, data)
+        f[1] = (data[] * parameters(u)[1] + VoronoiFVM.time(node)) * u[1]
+        return nothing
+    end
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], assembly, unknown_storage, nparams = 1,
+            data = Ref(1.0), reaction = reaction!, is_linear = true
+        )
+        state = VoronoiFVM.SystemState(sys; params = [1.0])
+        initial = unknowns(sys; inival = 1.0)
+        u = VoronoiFVM.dofs(initial)
+        prepare_diffeq!(state, u, 0.0)
+        @test state.history.nd == 1
+        check_sciml_cache(state, u, 0.0, fill(0.5, 2); new_assembly = false)
+        check_sciml_cache(state, copy(u), 0.0, fill(0.5, 2); new_assembly = false)
+        state.params[1] = 3.0
+        check_sciml_cache(state, u, 0.0, fill(1.5, 2))
+        check_sciml_cache(state, u, 0.0, fill(1.5, 2); new_assembly = false)
+        check_sciml_cache(state, u, 2.0, fill(2.5, 2))
+        u[1] = 4.0
+        check_sciml_cache(state, u, 2.0, fill(2.5, 2))
+        state.data[] = 2.0
+        @test VoronoiFVM.invalidate_diffeq!(state) === state
+        check_sciml_cache(state, u, 2.0, fill(4.0, 2))
+        state.data = Ref(4.0)
+        check_sciml_cache(state, u, 2.0, fill(7.0, 2))
+        boundary_robin!(sys; species = 1, region = 1, factor = 2.0, value = 5.0)
+        check_sciml_cache(state, u, 2.0, [9.0, 7.0]; forcing = [5.0, 0.0])
+        sys.boundary_values[1, 1] = 7.0
+        check_sciml_cache(state, u, 2.0, [9.0, 7.0]; forcing = [7.0, 0.0])
+        boundary_neumann!(sys, 1, 1, 0.0)
+        check_sciml_cache(state, u, 2.0, fill(7.0, 2))
+        physics!(sys; reaction = (f, u, node, data) -> (f[1] = 2 * parameters(u)[1] * u[1]))
+        check_sciml_cache(state, u, 2.0, fill(3.0, 2))
+        sys.grid[VoronoiFVM.ExtendableGrids.Coordinates] .*= 2.0
+        update_grid!(sys)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        VoronoiFVM.evaluate_residual_and_jacobian!(
+            state, initial; params = [8.0], t = 5.0
+        )
+        @test iszero(state.uhash)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        solved = solve!(state; inival = 1.0, params = state.params, verbose = "")
+        @test all(iszero, VoronoiFVM.dofs(solved))
+        @test iszero(state.uhash)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        prepare_diffeq!(state, u, 2.0)
+        @test state.history.nd == 1
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
+        for _ in 1:2
+            VoronoiFVM.SciMLBase.ODEProblem(state, initial, (2.0, 2.25))
+            @test state.history.nd == 1
+            check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
+        end
+        fail = Ref(true)
+        physics!(
+            sys; reaction = function (f, u, node, data)
+                fail[] && throw(DomainError(u[1], "intentional assembly failure"))
+                f[1] = 2 * parameters(u)[1] * u[1]
+                return nothing
+            end
+        )
+        @test_throws DomainError eval_rhs!(similar(u), u, state, 2.0)
+        @test iszero(state.uhash)
+        fail[] = false
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+    end
+    test_c12_callbacks()
+    return nothing
+end
+
+# C13: Check canonical and legacy generic-operator/sparsity keywords, conflict
+# errors, and warnings or errors for unknown physics, solve, and control options.
+function test_c13()
+    function operator!(f, u, sys, data)
+        f[1] = data * (2 * u[1] - u[2])
+        f[2] = data * (3 * u[1] + 4 * u[2])
+        return nothing
+    end
+    other_operator! = (f, u, sys, data) -> (f .= u)
+    pattern_calls = Ref(0)
+    function sparsity(sys)
+        pattern_calls[] += 1
+        return VoronoiFVM.SparseArrays.sparse(ones(2, 2))
+    end
+    other_sparsity = sys -> VoronoiFVM.SparseArrays.sparse(ones(2, 2))
+    expected = [4.5 -2.0; 6.0 8.5]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            route in (:physics, :system, :mutation), canonical in (false, true),
+            explicit_pattern in (false, true)
+        operator_kw = canonical ? (; generic_operator = operator!) : (; generic = operator!)
+        sparsity_kw = !explicit_pattern ? (;) :
+            canonical ? (; generic_operator_sparsity = sparsity) : (; generic_sparsity = sparsity)
+        callbacks = (;
+            data = 2.0, reaction = (f, u, node, data) -> (f[1] = u[1]),
+            source = (f, node, data) -> (f[1] = 2.0), operator_kw..., sparsity_kw...,
+        )
+        options = (; species = [1], assembly, unknown_storage, is_linear = true)
+        sys = if route == :physics
+            physics = VoronoiFVM.Physics(; callbacks...)
+            VoronoiFVM.System(VoronoiFVM.ExtendableGrids.simplexgrid([0.0, 1.0]), physics; options...)
+        elseif route == :system
+            VoronoiFVM.System([0.0, 1.0]; callbacks..., options...)
+        else
+            physics!(VoronoiFVM.System([0.0, 1.0]; options...); callbacks...)
+        end
+        @test sys.physics.generic_operator === operator!
+        @test sys.physics.generic_operator_sparsity === (explicit_pattern ? sparsity : VoronoiFVM.nofunc)
+        pattern_calls[] = 0
+        u = unknowns(sys)
+        VoronoiFVM.dofs(u) .= [1.0, 2.0]
+        residual, matrix, sol = redirect_stdout(devnull) do
+            residual, matrix = evaluate_residual_and_jacobian(sys, u)
+            sol = solve(sys; verbose = "")
+            return residual, matrix, sol
+        end
+        @test Matrix(matrix) ≈ expected
+        @test VoronoiFVM.dofs(residual) ≈ expected * [1.0, 2.0] .- 1.0
+        @test VoronoiFVM.dofs(sol) ≈ expected \ ones(2)
+        @test pattern_calls[] == Int(explicit_pattern)
+    end
+    physics = @test_logs VoronoiFVM.Physics(;
+        generic = operator!, generic_operator = operator!,
+        generic_sparsity = sparsity, generic_operator_sparsity = sparsity
+    )
+    @test physics.generic_operator === operator!
+    @test physics.generic_operator_sparsity === sparsity
+    @test_throws ArgumentError VoronoiFVM.Physics(; generic = operator!, generic_operator = other_operator!)
+    @test_throws ArgumentError VoronoiFVM.Physics(;
+        generic_sparsity = sparsity, generic_operator_sparsity = other_sparsity
+    )
+    @test_logs (:warn, r"Unsupported.*Physics.*rection") VoronoiFVM.Physics(; rection = operator!)
+    @test_logs (:warn, r"Unsupported.*Physics.*stoarge") VoronoiFVM.System(
+        [0.0, 1.0]; species = [1], stoarge = operator!
+    )
+    sys = scalar_system()
+    @test_logs (:warn, r"Unsupported.*Physics.*bconditon") physics!(sys; bconditon = operator!)
+    sys = scalar_system()
+    @test_logs (:warn, r"Unsupported.*solve!.*abstoll") solve(sys; verbose = "", abstoll = 1.0e-8)
+    @test_logs solve(
+        sys; verbose = "", control = SolverControl(), abstol = 1.0e-9, times = nothing, embed = nothing
+    )
+    @test_throws MethodError SolverControl(; abstoll = 1.0e-8)
+    @test_logs VoronoiFVM.System([0.0, 1.0]; species = [1], bcondition = VoronoiFVM.nofunc)
+    return nothing
+end
+
+function runtests()
+    @testset "C01: edge-reaction Jacobian" begin
+        test_c01()
+    end
+    @testset "C02: boundary-storage parameters" begin
+        test_c02()
+    end
+    @testset "C03: storage parameter derivatives" begin
+        test_c03_storage()
+    end
+    @testset "C03: outflow parameter derivatives" begin
+        test_c03_outflow()
+    end
+    @testset "C04: target-interval step clipping" begin
+        test_c04()
+    end
+    @testset "C05: accepted timestamps and sampling" begin
+        test_c05()
+    end
+    @testset "C06: accepted partial solutions after failure" begin
+        test_c06()
+    end
+    @testset "C16: initialization context and initial snapshots" begin
+        test_c16()
+    end
+    @testset "C07: impedance storage linearization" begin
+        test_c07()
+    end
+    @testset "C08: nonsymmetric impedance storage" begin
+        test_c08()
+    end
+    @testset "C09: linear-solver return codes" begin
+        test_c09()
+    end
+    @testset "C10: SciML callback forwarding" begin
+        test_c10()
+    end
+    @testset "C11: state-specific SciML data" begin
+        test_c11()
+    end
+    @testset "C12: SciML cache invalidation" begin
+        test_c12()
+    end
+    @testset "C13: physics keyword aliases and diagnostics" begin
+        test_c13()
+    end
+    return true
+end
+
+end

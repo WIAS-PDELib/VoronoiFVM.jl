@@ -223,7 +223,9 @@ Physics keyword arguments:
   and number of species when the state is created.
 
 All other keywords are forwarded to [`Physics`](@ref). In particular,
-`bcondition` is accepted as an alias for `breaction`.
+`bcondition` is accepted as an alias for `breaction`, and `generic` and
+`generic_sparsity` remain aliases for the documented generic-operator keywords.
+Unsupported physics keywords emit a warning.
 """
 function System(
         grid::ExtendableGrid;
