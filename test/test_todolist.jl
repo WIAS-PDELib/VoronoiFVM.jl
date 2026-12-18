@@ -541,6 +541,57 @@ function test_c10()
     return nothing
 end
 
+function test_c11()
+    function storage!(f, u, node, data)
+        f[1] = data * u[1] + 2 * u[2]
+        f[2] = 3 * u[1] + 2 * data * u[2]
+        return nothing
+    end
+    function bstorage!(f, u, node, data)
+        f[1] = node.region * data * u[1]
+        f[2] = node.region * data * (u[1] + u[2])
+        return nothing
+    end
+    values = [1.0 3.0; 2.0 4.0]
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            boundary in (false, true)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1, 2], assembly, unknown_storage, data = 1.0,
+            reaction = (f, u, node, data) -> (f .= data .* u),
+            storage = storage!, bstorage = boundary ? bstorage! : VoronoiFVM.nofunc
+        )
+        u = unknowns(sys)
+        u .= values
+        states = [VoronoiFVM.SystemState(sys; data = data) for data in (3.0, 7.0)]
+        push!(states, similar(states[1]; data = 9.0))
+        for state in states
+            data = state.data
+            f = VoronoiFVM.SciMLBase.ODEFunction(state; jacval = u)
+            rhs = zeros(4)
+            f(rhs, VoronoiFVM.dofs(u), state, 0.0)
+            J = copy(VoronoiFVM.SparseArrays.SparseMatrixCSC(state.matrix))
+            f.jac(J, VoronoiFVM.dofs(u), state, 0.0)
+            expected = zeros(4, 4)
+            for i in 1:2
+                indices = (2 * i - 1):(2 * i)
+                expected[indices, indices] .= 0.5 .* [data 2; 3 2 * data]
+                if boundary
+                    expected[indices, indices] .+= i * data .* [1 0; 1 1]
+                end
+            end
+            @test rhs ≈ -0.5 * data .* vec(values)
+            @test Matrix(J) ≈ Matrix(VoronoiFVM.LinearAlgebra.Diagonal(fill(-0.5 * data, 4)))
+            @test Matrix(f.mass_matrix) ≈ expected
+            @test Matrix(VoronoiFVM.mass_matrix(state)) ≈ expected
+            @test sys.physics.data == 1.0
+        end
+        rhs = zeros(4)
+        eval_rhs!(rhs, VoronoiFVM.dofs(u), states[1], 0.0)
+        @test rhs ≈ -1.5 .* vec(values)
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -577,6 +628,9 @@ function runtests()
     end
     @testset "C10: SciML callback forwarding" begin
         test_c10()
+    end
+    @testset "C11: state-specific SciML data" begin
+        test_c11()
     end
     return true
 end

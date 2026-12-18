@@ -113,13 +113,14 @@ their own section and are not all equally urgent.
   Use the supported keyword constructor and test that a callback actually fires.
   Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c10`.
 
-- [ ] **C11 — Honor state-specific data in SciML assembly and the mass matrix.**
-  **Reproduced.** `src/vfvm_diffeq_interface.jl:22,76–84`:
+- [x] **C11 — Honor state-specific data in SciML assembly and the mass matrix.**
+  **Solved.** `src/vfvm_diffeq_interface.jl:22,76–84`:
   both paths use `system.physics.data`, ignoring `state.data`.
   With system data `1`, state data `3`, and `r=data*u`, the RHS at `u=1`
   remains `[-0.5,-0.5]` rather than `[-1.5,-1.5]` on a unit edge.
   The analogous storage callback also produces the wrong mass matrix.
   Test independent states with different data on the same system.
+  Fixed 2026-12-18; regression test: `test/test_todolist.jl`, `test_c11`.
 
 - [ ] **C12 — Invalidate the SciML assembly cache when inputs other than `u,t`
   change.** **Reproduced / inspection.**

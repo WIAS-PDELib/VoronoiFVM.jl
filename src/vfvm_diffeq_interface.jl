@@ -19,7 +19,7 @@ function _eval_res_jac!(state, u, t)
         eval_and_assemble(
             state.system, ur, ur, state.residual,
             state.matrix, state.generic_matrix,
-            state.dudp, value(t), Inf, 0.0, state.system.physics.data, state.params
+            state.dudp, value(t), Inf, 0.0, state.data, state.params
         )
         state.uhash = uhash
         state.history.nd += 1
@@ -74,12 +74,11 @@ cannot be represented exactly by this mass-matrix form.
 """
 function mass_matrix(state::SystemState{Tv, TMatrix, TSolArray, TData}) where {Tv, TMatrix, TSolArray, TData}
     physics = state.system.physics
-    data = physics.data
+    data = state.data
     node = Node(state.system)
     bnode = BNode(state.system)
     nspecies = num_species(state.system)
     ndof = num_dof(state.system)
-    data = state.system.physics.data
     stor_eval = ResJacEvaluator(physics, data, :storage, zeros(Tv, nspecies), node, nspecies)
     bstor_eval = ResJacEvaluator(physics, data, :bstorage, zeros(Tv, nspecies), bnode, nspecies)
 
