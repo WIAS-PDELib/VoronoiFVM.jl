@@ -39,6 +39,7 @@ VoronoiFVM.SystemState(::Type, system::VoronoiFVM.AbstractSystem; data)
 VoronoiFVM.SystemState(system::VoronoiFVM.AbstractSystem; data)
 VoronoiFVM.solve!(state::VoronoiFVM.SystemState; kwargs...)
 Base.similar(state::VoronoiFVM.SystemState; kwargs...)
+invalidate_state!
 ```
 
 ### Linear solver control
@@ -127,7 +128,7 @@ the species structure.
 
 When reusing a `SystemState`, parameter and boundary-array changes are tracked
 by the SciML assembly cache. After mutating user data or callback-captured
-values in place, call [`invalidate_diffeq!`](@ref). Creating a new
+values in place, call [`invalidate_state!`](@ref). Creating a new
 `ODEFunction`/`ODEProblem` always refreshes the assembly; rebuild it whenever
 storage, geometry, or the Jacobian sparsity changes.
 
@@ -135,7 +136,6 @@ storage, geometry, or the Jacobian sparsity changes.
 SciMLBase.ODEProblem
 reshape(::AbstractDiffEqArray,::VoronoiFVM.AbstractSystem)
 SciMLBase.ODEFunction
-invalidate_diffeq!
 ```
 
 

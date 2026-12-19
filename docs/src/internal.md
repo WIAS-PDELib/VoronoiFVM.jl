@@ -124,6 +124,7 @@ VoronoiFVM._eval_and_assemble_generic_operator
 VoronoiFVM._solve_linear!
 VoronoiFVM._addnz
 VoronoiFVM._add
+VoronoiFVM.state_hash
 ```
 
 ## Interface methods for `VoronoiFVMDiffEq.jl`

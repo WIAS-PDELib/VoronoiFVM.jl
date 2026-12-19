@@ -134,7 +134,7 @@ their own section and are not all equally urgent.
   callbacks, repeated problems, and mixed use of a state.
   Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c12`.
   Parameters, boundary arrays, data replacement, physics replacement, and grid
-  rebuilds are tracked. Use `invalidate_diffeq!` for in-place user-data or
+  rebuilds are tracked. Use `invalidate_state!` for in-place user-data or
   captured-value changes; rebuild SciML problems after mass/sparsity changes.
 
 - [x] **C13 — Stop silently ignoring documented physics keywords.**

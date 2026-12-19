@@ -697,7 +697,7 @@ function test_c12()
         u[1] = 4.0
         check_sciml_cache(state, u, 2.0, fill(2.5, 2))
         state.data[] = 2.0
-        @test VoronoiFVM.invalidate_diffeq!(state) === state
+        @test VoronoiFVM.invalidate_state!(state) === state
         check_sciml_cache(state, u, 2.0, fill(4.0, 2))
         state.data = Ref(4.0)
         check_sciml_cache(state, u, 2.0, fill(7.0, 2))

@@ -75,7 +75,7 @@ mutable struct SystemState{
     params::Vector{Tp}
 
     """
-    Hash of the latest SciML assembly inputs; zero marks an invalid cache.
+    Hash of the latest cached assembly inputs; zero marks an invalid cache.
     """
     uhash::UInt64
 
@@ -88,9 +88,37 @@ end
 
 
 """
-    invalidate_diffeq!(state)
+    state_hash(state, u, t)
 
-Invalidate the cached SciML residual and Jacobian and return `state`.
+Return the hash of the assembly inputs for `state` at solution `u` and time `t`.
+
+The hash includes the solution, physical time, parameters, user data, boundary
+arrays, and the identities of the physics and precomputed assembly data.
+It does not modify `state` or require a solver history. Use
+[`invalidate_state!`](@ref) for in-place data/callback changes not reflected
+by their hashes.
+"""
+function state_hash(state::SystemState, u, t, system = state.system)
+    # Assembly uses value(t), so ignore wrappers but retain the physical time.
+    # Grid rebuilding replaces assembly data; physics! replaces the physics.
+    return hash(
+        (
+            u, value(t), state.params, state.data,
+            system.boundary_values, system.boundary_factors,
+            objectid(system.physics), objectid(system.assembly_data),
+            objectid(system.boundary_assembly_data),
+        )
+    )
+end
+
+
+"""
+    invalidate_state!(state)
+
+Invalidate the state's cached residual and Jacobian and return `state`.
+
+Only the assembly cache key is cleared; work arrays and the linear-solver
+cache are unchanged.
 
 Call this after mutating user data, physics fields, or callback-captured values
 in place, or directly modifying assembly work arrays. Parameter and
@@ -98,11 +126,20 @@ boundary-array values, data replacement, [`physics!`](@ref), and [`update_grid!`
 automatically. Built-in state solves/evaluations and [`prepare_diffeq!`](@ref)
 also invalidate the cache automatically.
 
+The built-in stationary and implicit-Euler solvers do not use this cache
+themselves, but overwrite the same `state.residual` and `state.matrix` work
+arrays used by the SciML interface. Their automatic invalidation protects
+mixed reuse of one `SystemState`: returning to an existing SciML problem, or
+directly calling [`eval_rhs!`](@ref) or [`eval_jacobian!`](@ref), at a previously
+cached `(u,t)` must reassemble rather than reuse overwritten arrays. Creating
+a new `ODEFunction`/`ODEProblem` already refreshes the cache through
+[`prepare_diffeq!`](@ref).
+
 This does not update an existing `ODEFunction`'s constant mass matrix or
 Jacobian prototype. Rebuild the `ODEFunction`/`ODEProblem` when storage,
 geometry, or sparsity changes; recreate the state if its DOF layout changes.
 """
-function invalidate_diffeq!(state::SystemState)
+function invalidate_state!(state::SystemState)
     state.uhash = zero(UInt64)
     return state
 end

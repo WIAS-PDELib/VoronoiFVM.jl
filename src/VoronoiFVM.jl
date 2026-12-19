@@ -166,6 +166,7 @@ include("vfvm_geometryitems.jl")
 include("vfvm_assemblydata.jl")
 include("vfvm_system.jl")
 include("vfvm_state.jl")
+export invalidate_state!
 export unknowns
 export num_species
 export enable_species!
@@ -235,7 +236,6 @@ export measurement_derivative
 
 include("vfvm_diffeq_interface.jl")
 export eval_rhs!, eval_jacobian!, mass_matrix, prepare_diffeq!
-export invalidate_diffeq!
 
 include("gridvisualize.jl")
 export plothistory

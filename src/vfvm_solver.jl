@@ -77,7 +77,7 @@ function solve_step!(
         while niter <= control.maxiters
             # Create Jacobi matrix and RHS for Newton iteration
             try
-                invalidate_diffeq!(state)
+                invalidate_state!(state)
                 tasm += @elapsed nca, nba, nev = eval_and_assemble(
                     state.system,
                     solution,
@@ -251,7 +251,7 @@ Dirichlet boundary conditions of the system are satisfied. `params`, `t`,
 `flush!(state.matrix)`.
 """
 function evaluate_residual_and_jacobian!(state, u; params = Float64[], t = 0.0, tstep = Inf, embed = 0.0, init_dirichlet = false)
-    invalidate_diffeq!(state)
+    invalidate_state!(state)
     if init_dirichlet
         _initialize_dirichlet!(u, state.system, state.data; time = t, λ = embed, params)
     end

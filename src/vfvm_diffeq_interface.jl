@@ -7,7 +7,7 @@ been assembled.
 
 The cache key includes `u`, physical time, parameters, state data, boundary
 arrays, and the identities of the physics and precomputed assembly data.
-Use [`invalidate_diffeq!`](@ref) for other in-place data/callback changes.
+Use [`invalidate_state!`](@ref) for other in-place data/callback changes.
 Evaluation uses `tstep=Inf`, since the ODE solver represents the time
 derivative through the mass matrix. The first actual assembly increments
 `state.history.nd`.
@@ -15,18 +15,9 @@ derivative through the mass matrix. The first actual assembly increments
 @inline _eval_res_jac!(state, u, t) = _eval_res_jac!(state, u, t, state.system)
 
 function _eval_res_jac!(state, u, t, system)
-    # Assembly uses value(t), so ignore wrappers but retain the physical time.
-    # Grid rebuilding replaces assembly data; physics! replaces the physics.
-    uhash = hash(
-        (
-            u, value(t), state.params, state.data,
-            system.boundary_values, system.boundary_factors,
-            objectid(system.physics), objectid(system.assembly_data),
-            objectid(system.boundary_assembly_data),
-        )
-    )
+    uhash = state_hash(state, u, t, system)
     if iszero(state.uhash) || uhash != state.uhash
-        invalidate_diffeq!(state)
+        invalidate_state!(state)
         ur = reshape(u, system)
         eval_and_assemble(
             system, ur, ur, state.residual,
@@ -133,7 +124,7 @@ Return the resulting Jacobian prototype `state.matrix`.
 """
 function prepare_diffeq!(state, jacval, tjac)
     state.history = DiffEqHistory()
-    invalidate_diffeq!(state)
+    invalidate_state!(state)
     _complete!(state.system)
     _eval_res_jac!(state, jacval, tjac)
     flush!(state.matrix)
