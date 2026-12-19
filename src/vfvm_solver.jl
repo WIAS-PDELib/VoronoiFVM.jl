@@ -77,6 +77,7 @@ function solve_step!(
         while niter <= control.maxiters
             # Create Jacobi matrix and RHS for Newton iteration
             try
+                invalidate_state!(state)
                 tasm += @elapsed nca, nba, nev = eval_and_assemble(
                     state.system,
                     solution,
@@ -250,8 +251,9 @@ Dirichlet boundary conditions of the system are satisfied. `params`, `t`,
 `flush!(state.matrix)`.
 """
 function evaluate_residual_and_jacobian!(state, u; params = Float64[], t = 0.0, tstep = Inf, embed = 0.0, init_dirichlet = false)
+    invalidate_state!(state)
     if init_dirichlet
-        _initialize_dirichlet!(u, state.system, state.data)
+        _initialize_dirichlet!(u, state.system, state.data; time = t, λ = embed, params)
     end
     eval_and_assemble(
         state.system,
@@ -299,13 +301,17 @@ Drive an implicit-Euler transient solve or a parameter-embedding solve.
 
 If `transient=true`, `lambdas` contains the target times. If
 `transient=false`, it contains target embedding-parameter values and `time`
-is the fixed physical time. `inival` is copied for the initial state; each
-accepted step is solved with [`solve_step!`](@ref). Return a
+is the fixed physical time. `inival` is copied for the initial state. In
+transient mode, initialize its Dirichlet and inactive values at the first time
+before storing it and using it as the old time-level solution. Each accepted
+step is solved with [`solve_step!`](@ref). Return a
 [`TransientSolution`](@ref).
 
 The step-size controller retries failed or rejected steps, records history
 when `control.log=true`, and may return a partial solution if the minimum
-step size is reached. `params` is forwarded to the physics callbacks. The
+step size is reached. Partial output contains only accepted states, and
+`control.sample` is called only for completed target intervals.
+`params` is forwarded to the physics callbacks. The
 behavior of `store_all`, `force_first_step`, and the step-size controls is
 described by [`SolverControl`](@ref).
 """
@@ -351,10 +357,9 @@ function solve_transient!(
     if transient
         # Transient mode only installs and stores the initial state. The
         # first step is handled by the common evolution loop below.
-        # Initialize transient solution struct
+        _initialize!(solution, state.system, state.data; time = Float64(lambdas[1]), λ = 0.0, params)
+        oldsolution .= solution
         tsol = TransientSolution(Float64(lambdas[1]), copy(solution); in_memory = control.in_memory)
-        # Initialize Dirichlet boundary values
-        _initialize_dirichlet!(solution, state.system, state.data; time, λ = Float64(lambdas[1]), params)
     else
         # Embedding mode first performs and records a stationary solve at
         # lambdas[1]. Its history can therefore contain one extra entry.
@@ -410,6 +415,8 @@ function solve_transient!(
 
             # Try to solve, possibly with stepsize decrease
             while !solved
+                # Target intervals can be shorter than the nominal minimum step.
+                Δλ = min(Δλ, Δλ_max, λend - λ0)
                 solved = true
                 forced = false
                 errored = false
@@ -460,7 +467,7 @@ function solve_transient!(
                     istep_factorize = istep_factorize + 1
                 end
                 if !solved
-                    if Δλ ≈ Δλ_min
+                    if Δλ <= Δλ_min || Δλ ≈ Δλ_min
                         if !(control.force_first_step && istep == 0)
                             errmsg = """
                             At $(λstr)=$(λ |> rd): Δ$(λstr)_min=$(Δλ_min |> rd) reached while Δu/Δu_opt=$(Δu / Δu_opt |> rd).
@@ -558,17 +565,19 @@ function solve_transient!(
                     end
                 end
             else
+                # Discard the failed trial and retain the last accepted state/time.
+                λ = λ0
+                solution .= oldsolution
                 break # break out of inner loop over timestep
             end # if solved
         end # while λ<λ_end
 
-        if !control.store_all # store last solution obtained
-            append!(tsol, λ0, copy(solution))
+        if !control.store_all && λ > tsol.t[end] # store only new accepted progress
+            append!(tsol, λ, copy(solution))
         end
 
-        control.sample(solution, λ0)
-
         if solved
+            control.sample(solution, λ)
             if !(λ ≈ lambdas[i + 1]) # check end of interval has been reached in inner loop
                 _warn("λ=$(λ), lambdas[i+1]=$(lambdas[i + 1])")
             end
@@ -616,13 +625,18 @@ function CommonSolve.solve!(
         @error "wrong type of inival: $(typeof(inival))"
     end
 
+    unsupported = Symbol[]
     for pair in kwargs
         if first(pair) != :times &&
-                first(pair) != :embed &&
-                hasfield(SolverControl, first(pair))
-            setproperty!(control, first(pair), last(pair))
+                first(pair) != :embed
+            if hasfield(SolverControl, first(pair))
+                setproperty!(control, first(pair), last(pair))
+            else
+                push!(unsupported, first(pair))
+            end
         end
     end
+    _warn_unsupported_kwargs("solve!", unsupported)
 
     if !isnothing(data)
         state.data = data
@@ -677,6 +691,7 @@ Keyword arguments:
     [`SolverControl`](@ref)
    -  All elements of [`SolverControl`](@ref) can be used as kwargs. Eventually overwrites values given via `control`
    - `params`: Parameters (Parameter handling is experimental and may change)
+   - Unsupported keywords emit a warning and are ignored for compatibility.
     
 - __Stationary solver__:
   Invoked if neither `times` nor `embed`, nor `tstep` are given as keyword argument.

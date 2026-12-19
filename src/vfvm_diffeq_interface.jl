@@ -1,25 +1,28 @@
+# Specialize the cache check on the concrete system type to avoid boxing its fields.
 """
     $(SIGNATURES)
 
 Evaluate the residual and Jacobian at `(u,t)` if this state has not already
 been assembled.
 
-The cache key contains both `u` and the physical time, because time-dependent
-physics can produce different residuals for the same unknown vector.
+The cache key includes `u`, physical time, parameters, state data, boundary
+arrays, and the identities of the physics and precomputed assembly data.
+Use [`invalidate_state!`](@ref) for other in-place data/callback changes.
 Evaluation uses `tstep=Inf`, since the ODE solver represents the time
 derivative through the mass matrix. The first actual assembly increments
 `state.history.nd`.
 """
-function _eval_res_jac!(state, u, t)
-    # Assembly uses value(t) below, so exclude dual/time wrappers from the
-    # cache identity while still distinguishing different physical times.
-    uhash = hash((u, value(t)))
-    if uhash != state.uhash
-        ur = reshape(u, state.system)
+@inline _eval_res_jac!(state, u, t) = _eval_res_jac!(state, u, t, state.system)
+
+function _eval_res_jac!(state, u, t, system)
+    uhash = state_hash(state, u, t, system)
+    if iszero(state.uhash) || uhash != state.uhash
+        invalidate_state!(state)
+        ur = reshape(u, system)
         eval_and_assemble(
-            state.system, ur, ur, state.residual,
+            system, ur, ur, state.residual,
             state.matrix, state.generic_matrix,
-            state.dudp, value(t), Inf, 0.0, state.system.physics.data, state.params
+            state.dudp, value(t), Inf, 0.0, state.data, state.params
         )
         state.uhash = uhash
         state.history.nd += 1
@@ -74,12 +77,11 @@ cannot be represented exactly by this mass-matrix form.
 """
 function mass_matrix(state::SystemState{Tv, TMatrix, TSolArray, TData}) where {Tv, TMatrix, TSolArray, TData}
     physics = state.system.physics
-    data = physics.data
+    data = state.data
     node = Node(state.system)
     bnode = BNode(state.system)
     nspecies = num_species(state.system)
     ndof = num_dof(state.system)
-    data = state.system.physics.data
     stor_eval = ResJacEvaluator(physics, data, :storage, zeros(Tv, nspecies), node, nspecies)
     bstor_eval = ResJacEvaluator(physics, data, :bstorage, zeros(Tv, nspecies), bnode, nspecies)
 
@@ -122,6 +124,7 @@ Return the resulting Jacobian prototype `state.matrix`.
 """
 function prepare_diffeq!(state, jacval, tjac)
     state.history = DiffEqHistory()
+    invalidate_state!(state)
     _complete!(state.system)
     _eval_res_jac!(state, jacval, tjac)
     flush!(state.matrix)
@@ -189,7 +192,7 @@ function SciMLBase.ODEProblem(
     )
     state.params .= params
     odefunction = SciMLBase.ODEFunction(state; jacval = dofs(inival), tjac = tspan[1])
-    return SciMLBase.ODEProblem(odefunction, dofs(inival), tspan, state, callback)
+    return SciMLBase.ODEProblem(odefunction, dofs(inival), tspan, state; callback)
 end
 
 """

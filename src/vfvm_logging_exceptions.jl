@@ -22,7 +22,9 @@ struct AssemblyError <: Exception end
 """
 $(TYPEDEF)
 
-Exception thrown when factorization of the assembled Jacobian fails.
+Exception thrown when solving the assembled linear system fails.
+
+This includes factorization errors and linear-solver failure return codes.
 """
 struct LinearSolverError <: Exception end
 
@@ -104,6 +106,14 @@ function _info(str)
         println(str)
     end
     return
+end
+
+
+function _warn_unsupported_kwargs(context, names)
+    if !isempty(names)
+        @warn "Unsupported keyword argument(s) for $(context): $(join(names, ", "))"
+    end
+    return nothing
 end
 
 

@@ -43,9 +43,50 @@ function main(; unknown_storage = :dense)
 
 end
 
+# Hashing and invalidation work independently of the SciML interface and do
+# not alter the solution, assembly work arrays, or solver history.
+function test_state_hash()
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse)
+        sys = VoronoiFVM.System(
+            [0.0, 1.0]; species = [1], assembly, unknown_storage, nparams = 1,
+            reaction = (f, u, node, data) -> (f[1] = parameters(u)[1] * u[1])
+        )
+        state = SystemState(sys; params = [1.0])
+        u = VoronoiFVM.dofs(unknowns(sys; inival = 1.0))
+        h = VoronoiFVM.state_hash(state, u, 0.0)
+        @test h isa UInt64
+        @test h == VoronoiFVM.state_hash(state, copy(u), 0.0)
+        @test h == VoronoiFVM.state_hash(state, u, VoronoiFVM.ForwardDiff.Dual(0.0, 1.0))
+        @test h != VoronoiFVM.state_hash(state, u, 1.0)
+        u[1] = 2.0
+        @test h != VoronoiFVM.state_hash(state, u, 0.0)
+        u[1] = 1.0
+        state.params[1] = 2.0
+        @test h != VoronoiFVM.state_hash(state, u, 0.0)
+        state.params[1] = 1.0
+        @test h == VoronoiFVM.state_hash(state, u, 0.0)
+        @test iszero(state.uhash)
+        @test isnothing(state.history)
+
+        state.uhash = h
+        state.solution .= 2.0
+        state.residual .= 3.0
+        @test invalidate_state!(state) === state
+        @test iszero(state.uhash)
+        @test all(==(2.0), VoronoiFVM.dofs(state.solution))
+        @test all(==(3.0), VoronoiFVM.dofs(state.residual))
+        @test isnothing(state.history)
+        @test h == VoronoiFVM.state_hash(state, u, 0.0)
+    end
+    return nothing
+end
+
 function runtests()
     main(; unknown_storage = :dense)
     main(; unknown_storage = :sparse)
+    @testset "state hash and invalidation" begin
+        test_state_hash()
+    end
     return nothing
 end
 end
