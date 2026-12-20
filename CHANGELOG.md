@@ -10,6 +10,7 @@
 - 2026-12-19: Moved assembly hashing to `state_hash` and renamed cache invalidation to `invalidate_state!`.
 
 ### Fixed
+- 2026-12-20: Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.
 - 2026-12-10: Corrected edge-reaction Jacobian signs (C01).
 - 2026-12-11: Preserved parameters in old boundary-storage values (C02).
 - 2026-12-11: Corrected storage and outflow parameter derivatives (C03).

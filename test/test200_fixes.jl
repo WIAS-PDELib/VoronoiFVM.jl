@@ -822,6 +822,44 @@ function test_c13()
     return nothing
 end
 
+# Generic callbacks can accumulate and leave entries untouched. Repeated
+# assembly must not accumulate derivatives in the reused AD output.
+function test_generic_operator_reset()
+    function operator!(f, u, sys, data)
+        f[1] += data * (2 * u[1] - u[2])
+        f[2] += data * (-u[1] + 3 * u[2])
+        return nothing
+    end
+    expected = 2 * [2.0 -1.0 0.0; -1.0 3.0 0.0; 0.0 0.0 0.0]
+    for unknown_storage in (:dense, :sparse), legacy in (false, true),
+            explicit_pattern in (false, true)
+        operator = legacy ? (f, u, sys) -> operator!(f, u, sys, sys.physics.data) : operator!
+        options = explicit_pattern ?
+            (; generic_operator_sparsity = sys -> VoronoiFVM.SparseArrays.sparse(ones(3, 3))) : (;)
+        sys = VoronoiFVM.System(
+            [0.0, 0.5, 1.0]; species = [1], unknown_storage, data = 2.0,
+            generic_operator = operator, options...
+        )
+        state = redirect_stdout(devnull) do
+            if legacy
+                @test_logs (:warn, r"deprecated") VoronoiFVM.SystemState(sys)
+            else
+                VoronoiFVM.SystemState(sys)
+            end
+        end
+        u = unknowns(sys)
+        values = VoronoiFVM.dofs(u)
+        values .= [0.2, 0.4, 0.6]
+        for _ in 1:4
+            VoronoiFVM.evaluate_residual_and_jacobian!(state, u)
+            @test Matrix(state.generic_matrix) ≈ expected
+            @test Matrix(state.matrix) ≈ expected
+            @test VoronoiFVM.dofs(state.residual) ≈ expected * values
+        end
+    end
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -867,6 +905,9 @@ function runtests()
     end
     @testset "C13: physics keyword aliases and diagnostics" begin
         test_c13()
+    end
+    @testset "Generic operator callback reset" begin
+        test_generic_operator_reset()
     end
     return true
 end

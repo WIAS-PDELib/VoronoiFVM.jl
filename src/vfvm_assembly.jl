@@ -673,10 +673,19 @@ function _eval_and_assemble_generic_operator(system::AbstractSystem, matrix, gen
     vecU = dofs(U)
     y = similar(vecF)
     dofs(y) .= 0
+    (; generic_operator) = system.physics
+    has_data = applicable(generic_operator, vecF, vecU, system, data)
     DifferentiationInterface.value_and_jacobian!(
-        applicable(system.physics.generic_operator, vecF, vecU, system, data) ?
-            (f, u) -> system.physics.generic_operator(f, u, system, data) :
-            (f, u) -> system.physics.generic_operator(f, u, system),
+        (f, u) -> begin
+            # Clear dual derivatives too, on every AD invocation.
+            f .= 0
+            if has_data
+                generic_operator(f, u, system, data)
+            else
+                generic_operator(f, u, system)
+            end
+            return nothing
+        end,
         y,
         generic_matrix,
         system.generic_matrix_prep,
