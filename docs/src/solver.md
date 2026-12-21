@@ -33,6 +33,16 @@ fixed_timesteps!
 ```
 ### System state
 
+Reusing a state also reuses local assembly buffers and AD preparations. These are
+private to the state and each assembly partition; use separate states for concurrent
+solves. Time, embedding, parameters, and current data are read on every assembly.
+Mutating data or replacing it with data of the same type does not rebuild the
+preparations: each evaluator's mutable callable wrapper stores the current data
+directly. Physics callbacks, geometry, species/parameter layout, and partitioning
+must remain fixed for a state's lifetime; create a new state after changing them.
+This contract is not currently checked. `invalidate_state!` invalidates cached
+numerical results without discarding these reusable buffers.
+
 ```@docs
 VoronoiFVM.SystemState
 VoronoiFVM.SystemState(::Type, system::VoronoiFVM.AbstractSystem; data)

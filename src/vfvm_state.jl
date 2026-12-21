@@ -5,8 +5,12 @@ Structure holding the mutable work arrays and solver state for a finite
 volume system.
 
 The state bundles the current solution, residual, Newton update, Jacobian,
-parameter derivatives, linear-solver cache, and history. Reusing a state
-avoids reallocating these arrays between solves.
+parameter derivatives, linear-solver cache, local assembly workspaces, and
+history. Reusing a state avoids reallocating these arrays and local AD
+preparations between solves. Assembly workspaces are private to each state
+and partition and refresh their callback context on every assembly.
+Callbacks, geometry, species/parameter layout, and partitioning must remain
+fixed for the state's lifetime; create a new state after changing them.
 
 Type parameters:
 - `Tv`: element type of the solution and matrix entries;
@@ -70,6 +74,12 @@ mutable struct SystemState{
     linear_cache::Any
 
     """
+    Lazily built `AssemblyWorkspaces` of state-private local buffers and AD preparations,
+    or `nothing` before the first assembly.
+    """
+    assembly_workspaces::Any
+
+    """
     Current parameter values passed to physics callbacks.
     """
     params::Vector{Tp}
@@ -95,7 +105,7 @@ Return the hash of the assembly inputs for `state` at solution `u` and time `t`.
 The hash includes the solution, physical time, parameters, user data, boundary
 arrays, and the identities of the physics and precomputed assembly data.
 It does not modify `state` or require a solver history. Use
-[`invalidate_state!`](@ref) for in-place data/callback changes not reflected
+[`invalidate_state!`](@ref) for in-place data or callback-captured value changes not reflected
 by their hashes.
 """
 function state_hash(state::SystemState, u, t, system = state.system)
@@ -117,12 +127,12 @@ end
 
 Invalidate the state's cached residual and Jacobian and return `state`.
 
-Only the assembly cache key is cleared; work arrays and the linear-solver
-cache are unchanged.
+Only the numerical-cache hash is cleared; local assembly preparations, work
+arrays, and the linear-solver cache are unchanged.
 
-Call this after mutating user data, physics fields, or callback-captured values
+Call this after mutating user data or callback-captured values
 in place, or directly modifying assembly work arrays. Parameter and
-boundary-array values, data replacement, [`physics!`](@ref), and [`update_grid!`](@ref) are tracked
+boundary-array values and data replacement are tracked
 automatically. Built-in state solves/evaluations and [`prepare_diffeq!`](@ref)
 also invalidate the cache automatically.
 
@@ -136,8 +146,9 @@ a new `ODEFunction`/`ODEProblem` already refreshes the cache through
 [`prepare_diffeq!`](@ref).
 
 This does not update an existing `ODEFunction`'s constant mass matrix or
-Jacobian prototype. Rebuild the `ODEFunction`/`ODEProblem` when storage,
-geometry, or sparsity changes; recreate the state if its DOF layout changes.
+Jacobian prototype, or rebuild local assembly preparations. Rebuild the
+`ODEFunction`/`ODEProblem` when storage coefficients or sparsity change;
+create a new state after changing callbacks, geometry, or the system layout.
 """
 function invalidate_state!(state::SystemState)
     state.uhash = zero(UInt64)
@@ -220,7 +231,7 @@ function SystemState(
     return SystemState(
         system, data, solution,
         matrix, generic_matrix, dudp,
-        residual, update, nothing, params, zero(UInt64), nothing
+        residual, update, nothing, nothing, params, zero(UInt64), nothing
     )
 end
 
@@ -233,6 +244,24 @@ Shortcut for creating state with value type defined by `Tv` type parameter of sy
 SystemState(system::AbstractSystem{Tv, Tc, Ti, Tm}; kwargs...) where {Tv, Tc, Ti, Tm} = SystemState(Tv, system; kwargs...)
 
 """
+    assembly_workspaces!(state, data=state.data)
+
+Initialize local preparations once per state and reuse them thereafter.
+Each state owns its workspaces; partitions never share mutable geometry, AD
+configurations, or local buffers. Callbacks and system structure must remain
+fixed. Assembly refreshes time, embedding, parameters, and current data, including
+replacement data of the same type, without rebuilding preparations.
+"""
+function assembly_workspaces!(state::SystemState, data = state.data)
+    (; system, solution, assembly_workspaces) = state
+    if isnothing(assembly_workspaces)
+        assembly_workspaces = AssemblyWorkspaces(system, eltype(solution), data)
+        state.assembly_workspaces = assembly_workspaces
+    end
+    return assembly_workspaces
+end
+
+"""
     similar(state; data=state.data)
 
 Create a fresh work state for the same system.
@@ -241,8 +270,8 @@ Numerical solution, residual, update, and parameter-derivative arrays are
 newly allocated, while parameter values are copied. For a sparse Jacobian,
 the column-pointer and row-index arrays are shared with `state` while the
 numerical values are independent, avoiding a repeated sparsity-pattern
-computation. The new state has no linear-solver cache or history. `data` is
-shared by default.
+computation. The new state has no linear-solver cache, assembly workspace,
+or history. `data` is shared by default.
 """
 function Base.similar(state::SystemState; data = state.data)
     system = state.system
@@ -274,6 +303,6 @@ function Base.similar(state::SystemState; data = state.data)
     return SystemState(
         system, data, solution,
         matrix, generic_matrix, dudp,
-        residual, update, linear_cache, params, uhash, history
+        residual, update, linear_cache, nothing, params, uhash, history
     )
 end

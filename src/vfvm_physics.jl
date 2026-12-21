@@ -344,6 +344,46 @@ uniform result/Jacobian interface.
 abstract type AbstractEvaluator end
 
 """
+$(TYPEDEF)
+
+    CallbackWrapper(callback, geom, data)
+
+Mutable callable wrapper for a local physics callback. Calling it with `(y)`
+evaluates a source; calling it with `(y, u)` evaluates a solution-dependent
+callback. Both forms zero the result before invoking the callback.
+
+Replacing `data` with another value of the same type leaves the wrapper's type
+unchanged, allowing evaluators to reuse their ForwardDiff configurations.
+Each evaluator owns its wrapper; no data reference box is needed.
+
+$(TYPEDFIELDS)
+"""
+mutable struct CallbackWrapper{F <: Function, G, D} <: Function
+    """Physics callback, fixed for the wrapper's lifetime."""
+    callback::F
+    """Mutable node or edge geometry passed to the callback."""
+    geom::G
+    """Current user data, refreshed directly before assembly."""
+    data::D
+end
+
+function (wrapper::CallbackWrapper)(y)
+    (; callback, geom, data) = wrapper
+    y .= 0
+    callback(rhs(geom, y), geom, data)
+    return nothing
+end
+
+function (wrapper::CallbackWrapper)(y, u)
+    (; callback, geom, data) = wrapper
+    y .= 0
+    ## for ii in ..  uu[geom.speclist[ii]]=u[ii]
+    callback(rhs(geom, y), unknowns(geom, u), geom, data)
+    ## for ii in .. y[ii]=y[geom.speclist[ii]]
+    return nothing
+end
+
+"""
     $(TYPEDEF)
 
 Evaluator for physics callbacks which only require residual values.
@@ -356,7 +396,7 @@ only their active entries.
 $(TYPEDFIELDS)
 """
 struct ResEvaluator{Tv <: Number, Func <: Function, G} <: AbstractEvaluator
-    """ wrapper function in Format ready for Diffetential equations"""
+    """Callable callback wrapper with directly refreshable user data."""
     fwrap::Func
     """ pre-allocated result """
     y::Vector{Tv}
@@ -383,26 +423,7 @@ Construct a residual evaluator.
 """
 function ResEvaluator(physics, data, symb::Symbol, uproto::Vector{Tv}, geom, nspec::Int) where {Tv}
     func = getproperty(physics, symb)
-
-    # Source callbacks have signature (f,node,data) and no
-    # unknown argument. All other callbacks receive the current geometry and
-    # a view of the local unknowns. Both wrapper forms zero the result first
-    # so callbacks may leave entries untouched.
-    if symb == :source || symb == :bsource
-        fwrap = function (y)
-            y .= 0
-            func(rhs(geom, y), geom, data)
-            return nothing
-        end
-    else
-        fwrap = function (y, u)
-            y .= 0
-            ## for ii in ..  uu[geom.speclist[ii]]=u[ii]
-            func(rhs(geom, y), unknowns(geom, u), geom, data)
-            ## for ii in .. y[ii]=y[geom.speclist[ii]]
-            return nothing
-        end
-    end
+    fwrap = CallbackWrapper(func, geom, data)
     isnontrivial = (func != nofunc)
     y = zeros(Tv, nspec)
     return ResEvaluator(fwrap, y, geom, nspec, isnontrivial)
@@ -450,7 +471,7 @@ zeroed before each callback invocation.
 $(TYPEDFIELDS)
 """
 struct ResJacEvaluator{Tv <: Number, Func <: Function, Cfg, Res, G} <: AbstractEvaluator
-    """ wrapper function in Format ready for Differential equations"""
+    """Callable callback wrapper with directly refreshable user data."""
     fwrap::Func
     """ ForwardDiff.JacobianConfig """
     config::Cfg
@@ -474,25 +495,23 @@ Construct a residual/Jacobian evaluator.
 The arguments are the same as for
 [`ResEvaluator`](@ref)`(physics,data,symb,uproto,geom,nspec)`. `uproto` also
 defines the Jacobian's column layout, and `nspec` its number of rows.
+ForwardDiff's chunk heuristic bounds dual width without changing callback-array
+indexing. The `nofunc` sentinel uses lazy zero derivatives and no AD configuration.
 """
 function ResJacEvaluator(physics, data, symb::Symbol, uproto::Vector{Tv}, geom, nspec) where {Tv}
     func = getproperty(physics, symb)
-
-    fwrap = function (y, u)
-        y .= 0
-        ## for ii in ..  uu[geom.speclist[ii]]=u[ii]
-        func(rhs(geom, y), unknowns(geom, u), geom, data)
-        ## for ii in .. y[ii]=y[geom.speclist[ii]]
-        return nothing
-    end
+    fwrap = CallbackWrapper(func, geom, data)
 
     isnontrivial = (func != nofunc)
 
     y = zeros(Tv, nspec)
-    u = zeros(Tv, length(uproto))
-    jac = zeros(Tv, nspec, length(u))
-    result = DiffResults.DiffResult(u, jac)
-    config = ForwardDiff.JacobianConfig(fwrap, y, u, ForwardDiff.Chunk(u, length(u)))
+    # Absent callbacks need zero values, not dual buffers or an AD preparation.
+    jac = isnontrivial ? zeros(Tv, nspec, length(uproto)) : Zeros{Tv}(nspec, length(uproto))
+    result = DiffResults.DiffResult(y, jac)
+    # Bound dual width using ForwardDiff's chunk heuristic rather than the
+    # highest species ID. Public callback arrays still use the full species layout.
+    config = isnontrivial ?
+        ForwardDiff.JacobianConfig(fwrap, y, uproto, ForwardDiff.Chunk(uproto)) : nothing
     return ResJacEvaluator(fwrap, config, result, y, geom, nspec, isnontrivial)
 end
 

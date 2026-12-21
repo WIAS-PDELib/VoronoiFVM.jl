@@ -92,6 +92,7 @@ function solve_step!(
                     state.data,
                     params;
                     edge_cutoff = control.edge_cutoff,
+                    workspaces = assembly_workspaces!(state),
                 )
                 ncalloc += nca
                 nballoc += nba
@@ -267,7 +268,8 @@ function evaluate_residual_and_jacobian!(state, u; params = Float64[], t = 0.0, 
         tstep,
         embed,
         state.data,
-        params
+        params;
+        workspaces = assembly_workspaces!(state),
     )
     return flush!(state.matrix)
 end
