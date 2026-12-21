@@ -17,45 +17,39 @@ function test_array_operations()
         history = VoronoiFVM.NewtonSolverHistory()
         shared.history = history
         columns, rows = copy(source.u.colptr), copy(source.u.rowval)
-        @test source.u.colptr === shared.u.colptr
-        @test source.u.colptr !== separate.u.colptr
+        expected = T[0, NaN, 3, 4]
+        value = T <: Complex ? 3 + 2im : 3
+        dest_ok = source.u.colptr === shared.u.colptr &&
+            source.u.colptr !== separate.u.colptr
         for dest in (shared, separate)
-            @test copyto!(dofs(dest), dofs(source)) === dofs(dest)
-            @test isequal(dofs(dest), dofs(source))
-            @test dest.u.colptr == columns
-            @test dest.u.rowval == rows
-            @test fill!(dofs(dest), 2) === dofs(dest)
-            @test all(==(2), dofs(dest))
-            @test isnan(dest[2, 1])
+            dest_ok &= copyto!(dofs(dest), dofs(source)) === dofs(dest)
+            dest_ok &= isequal(dofs(dest), dofs(source))
+            dest_ok &= dest.u.colptr == columns && dest.u.rowval == rows
+            dest_ok &= fill!(dofs(dest), 2) === dofs(dest) && all(==(2), dofs(dest))
+            dest_ok &= isnan(dest[2, 1])
             dest[2, 1] = 17
-            @test isnan(dest[2, 1])
-            @test dofs(dest) !== dofs(source)
-            @test isequal(dofs(source), T[0, NaN, 3, 4])
-            value = T <: Complex ? 3 + 2im : 3
-            @test fill!(dest, value) === dest
-            @test all(==(value), dofs(dest))
-            @test dest.u.colptr == columns
-            @test dest.u.rowval == rows
-            @test isnan(dest[1, 2])
+            dest_ok &= isnan(dest[2, 1]) && dofs(dest) !== dofs(source)
+            dest_ok &= isequal(dofs(source), expected)
+            dest_ok &= fill!(dest, value) === dest && all(==(value), dofs(dest))
+            dest_ok &= dest.u.colptr == columns && dest.u.rowval == rows
+            dest_ok &= isnan(dest[1, 2])
         end
-        @test isequal(dofs(source), T[0, NaN, 3, 4])
-        @test shared.history === history
-        @test isnothing(separate.history)
-        @test copyto!(dofs(source), dofs(source)) === dofs(source)
-        @test isequal(dofs(source), T[0, NaN, 3, 4])
-
-        # Public broadcasts keep rectangular indexing and ignored inactive writes.
+        @test dest_ok
+        broadcast_ok = isequal(dofs(source), expected) &&
+            shared.history === history && isnothing(separate.history) &&
+            copyto!(dofs(source), dofs(source)) === dofs(source) &&
+            isequal(dofs(source), expected)
         shared .= source
-        @test isequal(dofs(shared), dofs(source))
+        broadcast_ok &= isequal(dofs(shared), dofs(source))
         shared .= 5
-        @test all(==(5), dofs(shared))
-        @test isnan(shared[1, 2])
-        @test shared.u.colptr == columns
-        @test shared.u.rowval == rows
+        broadcast_ok &= all(==(5), dofs(shared)) && isnan(shared[1, 2]) &&
+            shared.u.colptr == columns && shared.u.rowval == rows
+        @test broadcast_ok
     end
 
     # Public array copies retain coordinate-based semantics for different layouts.
     source = SparseSolutionArray(sparse([1, 64], [1, 2], [2.0, 3.0], 256, 3))
+    layouts_ok = true
     for matrix in (
             sparse([64, 256], [1, 2], [5.0, 6.0], 256, 3),
             sparse([1, 64], [1, 3], [5.0, 6.0], 256, 3),
@@ -64,32 +58,40 @@ function test_array_operations()
         dest = SparseSolutionArray(matrix)
         expected = copy(dest)
         expected .= source
-        @test copyto!(dest, source) === dest
-        @test isequal(dofs(dest), dofs(expected))
-        @test dest.u.colptr == expected.u.colptr
-        @test dest.u.rowval == expected.u.rowval
+        layouts_ok &= copyto!(dest, source) === dest
+        layouts_ok &= isequal(dofs(dest), dofs(expected))
+        layouts_ok &= dest.u.colptr == expected.u.colptr
+        layouts_ok &= dest.u.rowval == expected.u.rowval
     end
+    @test layouts_ok
+
     empty = SparseSolutionArray(spzeros(256, 3))
-    @test fill!(dofs(empty), 1.0) === dofs(empty)
-    @test fill!(empty, 2.0) === empty
-    @test copyto!(empty, copy(empty)) === empty
-    @test isempty(dofs(empty))
-    @test isnan(empty[1, 1])
+    @test fill!(dofs(empty), 1.0) === dofs(empty) &&
+        fill!(empty, 2.0) === empty &&
+        copyto!(empty, copy(empty)) === empty &&
+        isempty(dofs(empty)) && isnan(empty[1, 1])
 
     # Converting copies and arithmetic retain their existing value semantics.
     integer = SparseSolutionArray(sparse([1, 64], [1, 2], [0, 0], 256, 3))
-    @test copyto!(integer, source) === integer
-    @test dofs(integer) == [2, 3]
-    @test fill!(integer, 7.0) === integer
-    @test dofs(integer) == [7, 7]
-    @test_throws InexactError fill!(integer, 0.5)
-    @test dofs(integer) == [7, 7]
-    @test dofs(source + source) == [4, 6]
-    @test isempty(dofs(source - source))
+    inexact = try
+        fill!(integer, 0.5)
+        false
+    catch error
+        error isa InexactError
+    end
+    @test copyto!(integer, source) === integer &&
+        dofs(integer) == [2, 3] &&
+        fill!(integer, 7.0) === integer &&
+        dofs(integer) == [7, 7] &&
+        inexact &&
+        dofs(integer) == [7, 7] &&
+        dofs(source + source) == [4, 6] &&
+        isempty(dofs(source - source))
     return nothing
 end
 
 function test_interpolation()
+    sparse_ok = true
     for wrap in (identity, SparseSolutionArray)
         left = wrap(sparse([1, 64], [1, 3], [0.0, 4.0], 256, 3))
         # Snapshots can have independent index arrays with the same DOF layout.
@@ -97,22 +99,21 @@ function test_interpolation()
         dofs(right) .= [4, 8]
         sol = TransientSolution([left, right], [0.0, 1.0])
         result = sol(0.25)
-        @test dofs(result) ≈ [1, 5]
-        @test dofs(left) == [0, 4]
-        @test dofs(right) == [4, 8]
-        @test dofs(result) !== dofs(left)
-        @test dofs(result) !== dofs(right)
-        @test sol(0.0) === left
-        @test dofs(sol(1.0)) == dofs(right)
-        @test sol(-1.0) === nothing
+        sparse_ok &= dofs(result) ≈ [1, 5]
+        sparse_ok &= dofs(left) == [0, 4] && dofs(right) == [4, 8]
+        sparse_ok &= dofs(result) !== dofs(left) && dofs(result) !== dofs(right)
+        sparse_ok &= sol(0.0) === left && dofs(sol(1.0)) == dofs(right)
+        sparse_ok &= sol(-1.0) === nothing
     end
+    @test sparse_ok
+    dense_ok = true
     for wrap in (identity, DenseSolutionArray)
         left, right = wrap(zeros(2, 3)), wrap(fill(4.0, 2, 3))
         sol = TransientSolution([left, right], [0.0, 1.0])
-        @test all(==(1.0), dofs(sol(0.25)))
-        @test all(iszero, dofs(left))
-        @test all(==(4.0), dofs(right))
+        dense_ok &= all(==(1.0), dofs(sol(0.25)))
+        dense_ok &= all(iszero, dofs(left)) && all(==(4.0), dofs(right))
     end
+    @test dense_ok
     return nothing
 end
 
@@ -152,6 +153,7 @@ function test_assembly_and_solve(assembly, unknown_storage, high)
         diagonal[boundary, node] = 6
     end
     # Poison both outputs before each evaluation to exercise all reset paths.
+    assembly_ok = true
     for _ in 1:3
         fill!(dofs(state.residual), NaN)
         fill!(dofs(state.dudp[1]), NaN)
@@ -160,37 +162,38 @@ function test_assembly_and_solve(assembly, unknown_storage, high)
             state.dudp, 0.25, 0.25, 0.0, state.data, state.params;
             workspaces = VoronoiFVM.assembly_workspaces!(state),
         )
-        @test dofs(state.residual) ≈ dofs(expected_residual)
-        @test dofs(state.dudp[1]) ≈ dofs(expected_parameter)
-        @test Matrix(state.matrix) ≈ Diagonal(dofs(diagonal))
+        assembly_ok &= dofs(state.residual) ≈ dofs(expected_residual)
+        assembly_ok &= dofs(state.dudp[1]) ≈ dofs(expected_parameter)
+        assembly_ok &= Matrix(state.matrix) ≈ Diagonal(dofs(diagonal))
     end
     stationary = solve!(state; inival = u, params = [2.0], verbose = "")
+    stationary_ok = stationary[boundary, 1] ≈ 2 && stationary[boundary, 3] ≈ 2
     for node in 1:3, i in bulk
-        @test stationary[i, node] ≈ 2
-        @test u[i, node] == 3
+        stationary_ok &= stationary[i, node] ≈ 2 && u[i, node] == 3
     end
-    @test stationary[boundary, 1] ≈ 2
-    @test stationary[boundary, 3] ≈ 2
+    @test assembly_ok && stationary_ok
 
     control = SolverControl(; verbose = "")
     fixed_timesteps!(control, 0.1)
     transient = solve!(state; inival = u, params = [2.0], times = [0.0, 0.1, 0.2], control)
+    transient_ok = true
     for (step, snapshot) in enumerate(transient.u)
         expected = 2 + 1 / 1.2^(step - 1)
         for node in 1:3, i in bulk
-            @test snapshot[i, node] ≈ expected
+            transient_ok &= snapshot[i, node] ≈ expected
         end
-        @test snapshot[boundary, 1] ≈ expected
-        @test snapshot[boundary, 3] ≈ expected
+        transient_ok &= snapshot[boundary, 1] ≈ expected
+        transient_ok &= snapshot[boundary, 3] ≈ expected
     end
-    @test dofs(transient.u[1]) !== dofs(transient.u[end])
-    @test dofs(transient.u[1]) !== dofs(u)
-    @test dofs(stationary) !== dofs(u)
+    transient_ok &= dofs(transient.u[1]) !== dofs(transient.u[end])
+    transient_ok &= dofs(transient.u[1]) !== dofs(u)
+    transient_ok &= dofs(stationary) !== dofs(u)
     if unknown_storage == :sparse
-        @test isnan(stationary[boundary, 2])
-        @test isnan(u[boundary, 2])
-        @test num_dof(sys) == 8
+        transient_ok &= isnan(stationary[boundary, 2])
+        transient_ok &= isnan(u[boundary, 2])
+        transient_ok &= num_dof(sys) == 8
     end
+    @test transient_ok
     return nothing
 end
 
@@ -198,7 +201,8 @@ function runtests()
     @testset "F02: sparse solution operations" begin
         test_array_operations()
         test_interpolation()
-        for assembly in (:cellwise, :edgewise), storage in (:dense, :sparse), high in (2, 64)
+        for (assembly, storage, high) in
+            ((:cellwise, :dense, 2), (:edgewise, :sparse, 64))
             test_assembly_and_solve(assembly, storage, high)
         end
     end

@@ -21,6 +21,7 @@
 - 2026-12-20: Replaced evaluator data refs with typed mutable callable wrappers.
 - 2026-12-20: Refreshed F01 old/new benchmarks with mutable wrappers and matching dependencies.
 - 2026-12-21: Used stored DOFs for assembly resets, compatible solution copies, and transient interpolation (F02).
+- 2026-12-21: Limited Cxxx/Fxxx regression testsets to at most 20 checks each.
 
 ### Fixed
 - 2026-12-20: Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.
