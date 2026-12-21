@@ -1,16 +1,17 @@
 module test_sparse_solution
 
 using Test
-using SparseArrays: sparse, spzeros
+using SparseArrays: SparseMatrixCSC, sparse, spzeros
 using LinearAlgebra: Diagonal
 using VoronoiFVM
 using VoronoiFVM: SparseSolutionArray, DenseSolutionArray, SystemState, dofs
 
 function test_array_operations()
     # Empty columns, noncontiguous species, explicit zero and active NaN values.
-    matrix = sparse([1, 64, 256, 1], [1, 1, 3, 4], [0.0, NaN, 3.0, 4.0], 256, 4)
+    colptr, rowval = [1, 4, 4, 4, 5], [1, 64, 256, 1]
     for T in (Float64, ComplexF64)
-        source = SparseSolutionArray(T.(matrix))
+        matrix = SparseMatrixCSC(256, 4, copy(colptr), copy(rowval), T[0, NaN, 3, 4])
+        source = SparseSolutionArray(matrix)
         shared = similar(source)
         separate = SparseSolutionArray(copy(source.u))
         history = VoronoiFVM.NewtonSolverHistory()
