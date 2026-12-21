@@ -6,6 +6,8 @@
 - 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
 - 2026-12-18: Marked completed groups in the suggested fixing order.
 - 2026-12-20: Added reproducible pre-/post-F01 assembly benchmarks.
+- 2026-12-21: Added sparse-array regressions.
+- 2026-12-21: Added stored-DOF `fill!` for sparse solution arrays.
 
 ### Changed
 - 2026-12-19: Moved assembly hashing to `state_hash` and renamed cache invalidation to `invalidate_state!`.
@@ -18,6 +20,7 @@
 - 2026-12-20: Used explicit workspace collection access in assembly.
 - 2026-12-20: Replaced evaluator data refs with typed mutable callable wrappers.
 - 2026-12-20: Refreshed F01 old/new benchmarks with mutable wrappers and matching dependencies.
+- 2026-12-21: Used stored DOFs for assembly resets, compatible solution copies, and transient interpolation (F02).
 
 ### Fixed
 - 2026-12-20: Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.

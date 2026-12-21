@@ -90,6 +90,7 @@ equals the stored state. Return `nothing` outside the stored interval.
 
 The tolerance at the first time level prevents roundoff from turning
 `sol(sol.t[1])` into an out-of-range query.
+Stored snapshots are assumed to have the same DOF layout.
 """
 function _interpolate(sol, t)
     if isapprox(t, sol.t[1]; atol = 1.0e-10 * abs(sol.t[2] - sol.t[1]))
@@ -108,7 +109,9 @@ function _interpolate(sol, t)
         dt = sol.t[idx] - sol.t[idx - 1]
         a = (sol.t[idx] - t) / dt
         b = (t - sol.t[idx - 1]) / dt
-        retval .= a * sol.u[idx - 1] + b * sol.u[idx]
+        # All snapshots use the same DOF layout.
+        dofs(retval) .= a .* dofs(sol.u[idx - 1]) .+ b .* dofs(sol.u[idx])
+        return retval
     end
 end
 
