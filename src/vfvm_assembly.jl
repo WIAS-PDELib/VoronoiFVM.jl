@@ -41,35 +41,15 @@ function assemble_nodes(
         params::AbstractVector{Tp}, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv},
+        F::AbstractMatrix{Tv}, workspace::NodeAssemblyWorkspace,
         ::Val{HasParams} = Val(system.num_parameters > 0)
     ) where {Tv, Tc, Ti, Tm, Tp, HasParams}
-    physics = system.physics
     nspecies::Int = num_species(system)
-    nparams::Int = system.num_parameters
-    node = Node(system, time, λ; partition = part)
-
-
-    UK = Array{Tv, 1}(undef, nspecies + nparams)
-    UKOld = Array{Tv, 1}(undef, nspecies + nparams)
-
-    if nparams > 0
-        UK[(nspecies + 1):end] .= params
-        UKOld[(nspecies + 1):end] .= params
-    end
-
-    #
-    # These wrap the different physics functions.
-    #
-    src_evaluator = ResEvaluator(physics, data, :source, UK, node, nspecies)
-    rea_evaluator = ResJacEvaluator(physics, data, :reaction, UK, node, nspecies)
-    stor_evaluator = ResJacEvaluator(physics, data, :storage, UK, node, nspecies)
-    # Old storage also contributes parameter derivatives, but not solution derivatives.
-    oldstor_evaluator = if HasParams
-        ResJacEvaluator(physics, data, :storage, UKOld, node, nspecies)
-    else
-        ResEvaluator(physics, data, :storage, UKOld, node, nspecies)
-    end
+    _refresh_workspace!(workspace, time, λ, params, data)
+    (;
+        node, UK, UKOld, src_evaluator, rea_evaluator,
+        stor_evaluator, oldstor_evaluator,
+    ) = workspace
 
     ncalloc::Int = @allocations for item in nodebatch(system.assembly_data, part)
         for inode in noderange(system.assembly_data, item)
@@ -132,22 +112,11 @@ function assemble_edges(
         params::AbstractVector{Tp}, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv}
+        F::AbstractMatrix{Tv}, workspace::EdgeAssemblyWorkspace
     ) where {Tv, Tc, Ti, Tm, Tp}
-    physics = system.physics
     nspecies::Int = num_species(system)
-    nparams::Int = system.num_parameters
-
-    edge = Edge(system, time, λ; partition = part)
-
-    UKL = Array{Tv, 1}(undef, 2 * nspecies + nparams)
-    if nparams > 0
-        UKL[(2 * nspecies + 1):end] .= params
-    end
-
-    flux_evaluator = ResJacEvaluator(physics, data, :flux, UKL, edge, nspecies)
-    erea_evaluator = ResJacEvaluator(physics, data, :edgereaction, UKL, edge, nspecies)
-    outflow_evaluator = ResJacEvaluator(physics, data, :boutflow, UKL, edge, nspecies)
+    _refresh_workspace!(workspace, time, λ, params, data)
+    (; edge, UKL, flux_evaluator, erea_evaluator, outflow_evaluator) = workspace
 
     ncalloc::Int = @allocations for item in edgebatch(system.assembly_data, part)
         for iedge in edgerange(system.assembly_data, item)
@@ -314,33 +283,17 @@ function assemble_bnodes(
         system::AbstractSystem{Tv, Tc, Ti, Tm}, matrix, dudp, time, tstepinv, λ, data, params, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv},
+        F::AbstractMatrix{Tv}, workspace::BoundaryNodeAssemblyWorkspace,
         ::Val{HasParams} = Val(system.num_parameters > 0)
     ) where {Tv, Tc, Ti, Tm, HasParams}
-    physics = system.physics
     nspecies::Int = num_species(system)
-    nparams::Int = system.num_parameters
-    boundary_factors::Array{Tv, 2} = system.boundary_factors
-    boundary_values::Array{Tv, 2} = system.boundary_values
+    (; boundary_factors, boundary_values) = system
     has_legacy_bc = !iszero(boundary_factors) || !iszero(boundary_values)
-    UK = Array{Tv, 1}(undef, nspecies + nparams)
-    UKOld = Array{Tv, 1}(undef, nspecies + nparams)
-
-    if nparams > 0
-        UK[(nspecies + 1):end] .= params
-        UKOld[(nspecies + 1):end] .= params
-    end
-
-    bnode = BNode(system, time, λ; partition = part)
-
-    bsrc_evaluator = ResEvaluator(physics, data, :bsource, UK, bnode, nspecies)
-    brea_evaluator = ResJacEvaluator(physics, data, :breaction, UK, bnode, nspecies)
-    bstor_evaluator = ResJacEvaluator(physics, data, :bstorage, UK, bnode, nspecies)
-    oldbstor_evaluator = if HasParams
-        ResJacEvaluator(physics, data, :bstorage, UKOld, bnode, nspecies)
-    else
-        ResEvaluator(physics, data, :bstorage, UKOld, bnode, nspecies)
-    end
+    _refresh_workspace!(workspace, time, λ, params, data)
+    (;
+        bnode, UK, UKOld, bsrc_evaluator, brea_evaluator,
+        bstor_evaluator, oldbstor_evaluator,
+    ) = workspace
 
     nballoc::Int = @allocations for item in nodebatch(system.boundary_assembly_data, part)
         for ibnode in noderange(system.boundary_assembly_data, item)
@@ -444,17 +397,11 @@ function assemble_bedges(
         data, params::AbstractVector{Tp}, part,
         U::AbstractMatrix{Tv}, # Actual solution iteration
         UOld::AbstractMatrix{Tv}, # Old timestep solution
-        F::AbstractMatrix{Tv}
+        F::AbstractMatrix{Tv}, workspace::BoundaryEdgeAssemblyWorkspace
     ) where {Tv, Tc, Ti, Tm, Tp}
-    physics = system.physics
-    bedge = BEdge(system, time, λ; partition = part)
+    _refresh_workspace!(workspace, time, λ, params, data)
+    (; bedge, UKL, bflux_evaluator) = workspace
     nspecies::Int = num_species(system)
-    nparams::Int = system.num_parameters
-    UKL = Array{Tv, 1}(undef, 2 * nspecies + nparams)
-    if nparams > 0
-        UKL[(2 * nspecies + 1):end] .= params
-    end
-    bflux_evaluator = ResJacEvaluator(physics, data, :bflux, UKL, bedge, nspecies)
     return @allocations for item in edgebatch(system.boundary_assembly_data, part)
         for ibedge in edgerange(system.boundary_assembly_data, item)
             _fill!(bedge, system.boundary_assembly_data, ibedge, item)
@@ -513,6 +460,8 @@ for `tstep=Inf` (stationary assembly). `λ` is the embedding parameter.
 The return value is `(allncallocs, allnballocs, neval)`, containing the
 measured cell and boundary assembly allocations and a flag indicating
 whether these measurements should be used for allocation diagnostics.
+State-based callers supply private `workspaces` to reuse local geometry, buffers,
+and AD preparations; omitting this keyword creates temporary workspaces.
 """
 function eval_and_assemble(
         system,
@@ -528,17 +477,17 @@ function eval_and_assemble(
         data,
         params::AbstractVector;
         edge_cutoff = 0.0,
+        workspaces = AssemblyWorkspaces(system, Tv, data),
     ) where {Tv}
     _complete!(system) # needed here as well for test function system which does not use newton
 
-    grid = system.grid
-    physics = system.physics
+    (; grid, physics, num_parameters) = system
     nspecies::Int = num_species(system)
 
     # Reset matrix + rhs
     zero!(matrix)
     F .= 0.0
-    nparams::Int = system.num_parameters
+    nparams::Int = num_parameters
     @assert length(params) == nparams
 
     for iparam in 1:nparams
@@ -553,18 +502,19 @@ function eval_and_assemble(
     nballocs = zeros(Int, num_partitions(system.assembly_data))
 
 
-    hasbflux = getproperty(physics, :bflux) != nofunc
+    (; bflux) = physics
+    hasbflux = bflux != nofunc
 
     if num_partitions(system.assembly_data) == 1
         part = 1
         local ncalloc = 0
         local nballoc = 0
-        ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
-        ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+        ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.nodes[part])
+        ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.edges[part])
         ncallocs[part] = ncalloc
-        nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+        nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bnodes[part])
         if hasbflux
-            nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+            nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bedges[part])
         end
         nballocs[part] = nballoc
         # Edge-wise assembly needs separate parallel regions for nodes and
@@ -574,14 +524,14 @@ function eval_and_assemble(
         for color in pcolors(system.assembly_data)
             Threads.@threads for part in pcolor_partitions(system.assembly_data, color)
                 local ncalloc = 0
-                ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.nodes[part])
                 ncallocs[part] = ncalloc
             end
             # If we want to have just one parallel loop we need to ensure that no edge has
             # nodes from a different partition with the same color
             Threads.@threads for part in pcolor_partitions(system.assembly_data, color)
                 local ncalloc = 0
-                ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.edges[part])
                 ncallocs[part] += ncalloc
             end
         end
@@ -589,9 +539,9 @@ function eval_and_assemble(
         for color in pcolors(system.boundary_assembly_data)
             Threads.@threads for part in pcolor_partitions(system.boundary_assembly_data, color)
                 local nballoc = 0
-                nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bnodes[part])
                 if hasbflux
-                    nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                    nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bedges[part])
                 end
                 nballocs[part] = nballoc
             end
@@ -603,8 +553,8 @@ function eval_and_assemble(
         for color in pcolors(system.assembly_data)
             Threads.@threads for part in pcolor_partitions(system.assembly_data, color)
                 local ncalloc = 0
-                ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
-                ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                ncalloc += assemble_nodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.nodes[part])
+                ncalloc += assemble_edges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.edges[part])
                 ncallocs[part] = ncalloc
             end
         end
@@ -612,9 +562,9 @@ function eval_and_assemble(
         for color in pcolors(system.boundary_assembly_data)
             Threads.@threads for part in pcolor_partitions(system.boundary_assembly_data, color)
                 local nballoc = 0
-                nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                nballoc += assemble_bnodes(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bnodes[part])
                 if hasbflux
-                    nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F)
+                    nballoc += assemble_bedges(system, matrix, dudp, time, tstepinv, λ, data, params, part, U, UOld, F, workspaces.bedges[part])
                 end
                 nballocs[part] = nballoc
             end

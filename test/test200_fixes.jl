@@ -3,11 +3,14 @@ module test_fixes
 using Test
 using VoronoiFVM
 using OrdinaryDiffEqRosenbrock: Rosenbrock23
+using ExtendableGrids: simplexgrid, partition, PlainMetisPartitioning
+import Metis
 
 function assemble!(state, u, uold; params = state.params, tstep = 1.0)
     VoronoiFVM.eval_and_assemble(
         state.system, u, uold, state.residual, state.matrix,
-        state.generic_matrix, state.dudp, 0.0, tstep, 0.0, state.data, params
+        state.generic_matrix, state.dudp, 0.0, tstep, 0.0, state.data, params;
+        workspaces = VoronoiFVM.assembly_workspaces!(state),
     )
     return copy(VoronoiFVM.dofs(state.residual))
 end
@@ -671,8 +674,9 @@ function test_c12_callbacks()
 end
 
 # C12: Verify SciML cache invalidation tracks state inputs such as u, time,
-# params, data, boundaries, physics, and grid changes, including mixed solves,
-# explicit invalidation, failed assembly, and repeated problem construction.
+# params, data, and boundaries, including mixed solves, explicit invalidation,
+# failed assembly, and repeated problem construction. New callbacks or geometry
+# require a new state, rather than invalidating local preparations.
 function test_c12()
     function reaction!(f, u, node, data)
         f[1] = (data[] * parameters(u)[1] + VoronoiFVM.time(node)) * u[1]
@@ -707,11 +711,22 @@ function test_c12()
         check_sciml_cache(state, u, 2.0, [9.0, 7.0]; forcing = [7.0, 0.0])
         boundary_neumann!(sys, 1, 1, 0.0)
         check_sciml_cache(state, u, 2.0, fill(7.0, 2))
-        physics!(sys; reaction = (f, u, node, data) -> (f[1] = 2 * parameters(u)[1] * u[1]))
-        check_sciml_cache(state, u, 2.0, fill(3.0, 2))
+        fail = Ref(false)
+        physics!(
+            sys; reaction = function (f, u, node, data)
+                fail[] && throw(DomainError(u[1], "intentional assembly failure"))
+                f[1] = 2 * parameters(u)[1] * u[1]
+                return nothing
+            end
+        )
+        state = similar(state)
+        prepare_diffeq!(state, u, 2.0)
+        check_sciml_cache(state, u, 2.0, fill(3.0, 2); new_assembly = false)
         sys.grid[VoronoiFVM.ExtendableGrids.Coordinates] .*= 2.0
         update_grid!(sys)
-        check_sciml_cache(state, u, 2.0, fill(6.0, 2))
+        state = similar(state)
+        prepare_diffeq!(state, u, 2.0)
+        check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
         VoronoiFVM.evaluate_residual_and_jacobian!(
             state, initial; params = [8.0], t = 5.0
         )
@@ -729,14 +744,8 @@ function test_c12()
             @test state.history.nd == 1
             check_sciml_cache(state, u, 2.0, fill(6.0, 2); new_assembly = false)
         end
-        fail = Ref(true)
-        physics!(
-            sys; reaction = function (f, u, node, data)
-                fail[] && throw(DomainError(u[1], "intentional assembly failure"))
-                f[1] = 2 * parameters(u)[1] * u[1]
-                return nothing
-            end
-        )
+        fail[] = true
+        invalidate_state!(state)
         @test_throws DomainError eval_rhs!(similar(u), u, state, 2.0)
         @test iszero(state.uhash)
         fail[] = false
@@ -860,6 +869,308 @@ function test_generic_operator_reset()
     return nothing
 end
 
+# F01: Exercise every local callback with noncontiguous species IDs, parameter
+# tails, partial result writes, and changing callback context.
+function f01_node!(f, u, node, data)
+    p = parameters(u)
+    a = data[] + VoronoiFVM.time(node) + embedparam(node) + node.partition
+    f[1] = (a + p[1]) * u[1]^2 + p[2] * u[16]
+    if VoronoiFVM.time(node) < 1
+        f[16] = 3 * u[1] + p[2] * u[16]^2
+    end
+    return nothing
+end
+
+function f01_reaction(scale)
+    return function (f, u, node, data)
+        f01_node!(f, u, node, data)
+        f .*= scale
+        return nothing
+    end
+end
+
+function f01_source!(f, node, data)
+    f[1] = data[] + VoronoiFVM.time(node) + embedparam(node) + node.partition
+    if VoronoiFVM.time(node) < 1
+        f[16] = 2 * data[]
+    end
+    return nothing
+end
+
+function f01_edge!(f, u, edge, data)
+    p = parameters(u)
+    a = data[] + VoronoiFVM.time(edge) + embedparam(edge) + edge.partition
+    f[1] = (a + p[1]) * (u[1, 1]^2 - u[1, 2]^2) + p[2] * u[16, 2]
+    if VoronoiFVM.time(edge) < 1
+        f[16] = u[1, 1] + p[2] * (u[16, 1] - u[16, 2])
+    end
+    return nothing
+end
+
+function f01_assemble!(state, u, uold; t = 0.25, embed = 0.5, cached = true, data = state.data)
+    (; system, residual, matrix, generic_matrix, dudp, params) = state
+    workspaces = cached ? VoronoiFVM.assembly_workspaces!(state) :
+        VoronoiFVM.AssemblyWorkspaces(system, eltype(u), data)
+    VoronoiFVM.eval_and_assemble(
+        system, u, uold, residual, matrix,
+        generic_matrix, dudp, t, 0.75, embed, data, params;
+        workspaces
+    )
+    return (;
+        residual = copy(VoronoiFVM.dofs(residual)),
+        matrix = Matrix(matrix),
+        dudp = hcat([copy(VoronoiFVM.dofs(du)) for du in dudp]...),
+    )
+end
+
+function f01_check_fresh(state, u, uold; kwargs...)
+    actual = f01_assemble!(state, u, uold; kwargs...)
+    fresh = f01_assemble!(state, u, uold; cached = false, kwargs...)
+    @test actual.residual ≈ fresh.residual
+    @test actual.matrix ≈ fresh.matrix
+    @test actual.dudp ≈ fresh.dudp
+    return actual
+end
+
+function test_f01()
+    # Workspace contracts retain the original assembly-local names in explicit,
+    # documented types.
+    for T in (
+            VoronoiFVM.CallbackWrapper,
+            VoronoiFVM.NodeAssemblyWorkspace, VoronoiFVM.BoundaryNodeAssemblyWorkspace,
+            VoronoiFVM.EdgeAssemblyWorkspace,
+            VoronoiFVM.BoundaryEdgeAssemblyWorkspace,
+            VoronoiFVM.AssemblyWorkspaces,
+        )
+        @test !isnothing(Base.Docs.doc(T))
+    end
+    @test fieldnames(VoronoiFVM.CallbackWrapper) == (:callback, :geom, :data)
+    @test :data ∉ fieldnames(VoronoiFVM.ResEvaluator)
+    @test :data ∉ fieldnames(VoronoiFVM.ResJacEvaluator)
+    @test fieldnames(VoronoiFVM.NodeAssemblyWorkspace) == (
+        :node, :UK, :UKOld, :src_evaluator, :rea_evaluator,
+        :stor_evaluator, :oldstor_evaluator,
+    )
+    @test fieldnames(VoronoiFVM.BoundaryNodeAssemblyWorkspace) == (
+        :bnode, :UK, :UKOld, :bsrc_evaluator, :brea_evaluator,
+        :bstor_evaluator, :oldbstor_evaluator,
+    )
+    @test fieldnames(VoronoiFVM.EdgeAssemblyWorkspace) == (
+        :edge, :UKL, :flux_evaluator, :erea_evaluator, :outflow_evaluator,
+    )
+    @test fieldnames(VoronoiFVM.BoundaryEdgeAssemblyWorkspace) == (
+        :bedge, :UKL, :bflux_evaluator,
+    )
+    for assembly in (:cellwise, :edgewise), unknown_storage in (:dense, :sparse),
+            partitioned in (false, true)
+        grid = simplexgrid(0.0:0.5:1.0, 0.0:0.5:1.0)
+        if partitioned
+            grid = partition(grid, PlainMetisPartitioning(; npart = 2); nodes = true, edges = true)
+        end
+        sys = VoronoiFVM.System(
+            grid; species = [1, 16], assembly, unknown_storage, nparams = 2,
+            data = Ref(1.0), source = f01_source!, reaction = f01_reaction(1.0),
+            storage = f01_node!, flux = f01_edge!, edgereaction = f01_edge!,
+            boutflow = f01_edge!, outflowboundaries = [1, 2],
+            bsource = f01_source!, breaction = f01_node!, bstorage = f01_node!,
+            bflux = f01_edge!
+        )
+        state = VoronoiFVM.SystemState(sys; params = [2.0, 3.0])
+        @test isnothing(state.assembly_workspaces)
+        u, uold = unknowns(sys; inival = 0.75), unknowns(sys; inival = 0.25)
+        actual = f01_check_fresh(state, u, uold)
+        work = state.assembly_workspaces
+        (; src_evaluator, rea_evaluator) = first(work.nodes)
+        source_wrapper = src_evaluator.fwrap
+        reaction_wrapper = rea_evaluator.fwrap
+        reaction_config = rea_evaluator.config
+        @test source_wrapper isa VoronoiFVM.CallbackWrapper
+        @test reaction_wrapper isa VoronoiFVM.CallbackWrapper
+        @test source_wrapper.callback === sys.physics.source
+        @test reaction_wrapper.callback === sys.physics.reaction
+        @test source_wrapper.geom === first(work.nodes).node
+        @test reaction_wrapper.geom === first(work.nodes).node
+        @test source_wrapper.data === state.data
+        @test reaction_wrapper.data === state.data
+        @test work isa VoronoiFVM.AssemblyWorkspaces
+        @test all(w -> w isa VoronoiFVM.NodeAssemblyWorkspace, work.nodes)
+        @test all(w -> w isa VoronoiFVM.BoundaryNodeAssemblyWorkspace, work.bnodes)
+        @test all(w -> w isa VoronoiFVM.EdgeAssemblyWorkspace, work.edges)
+        @test all(w -> w isa VoronoiFVM.BoundaryEdgeAssemblyWorkspace, work.bedges)
+        # All factory APIs are constructors, including the boundary-edge type.
+        direct = (
+            VoronoiFVM.NodeAssemblyWorkspace(sys, Float64, state.data, 1),
+            VoronoiFVM.BoundaryNodeAssemblyWorkspace(sys, Float64, state.data, 1),
+            VoronoiFVM.EdgeAssemblyWorkspace(sys, Float64, state.data, 1),
+            VoronoiFVM.BoundaryEdgeAssemblyWorkspace(sys, Float64, state.data, 1),
+        )
+        prepared = (first(work.nodes), first(work.bnodes), first(work.edges), first(work.bedges))
+        geometries = (:node, :bnode, :edge, :bedge)
+        buffers = (:UK, :UK, :UKL, :UKL)
+        for (created, cached, geometry, buffer) in zip(direct, prepared, geometries, buffers)
+            @test typeof(created) === typeof(cached)
+            @test getproperty(created, geometry).partition == 1
+            @test getproperty(created, buffer) !== getproperty(cached, buffer)
+        end
+        @test length(work.nodes) == VoronoiFVM.num_partitions(sys.assembly_data)
+        @test length(work.bnodes) == VoronoiFVM.num_partitions(sys.boundary_assembly_data)
+        if partitioned
+            @test length(work.nodes) > 1
+        end
+        for (collection, geometry, buffer, evaluator) in (
+                (work.nodes, :node, :UK, :stor_evaluator),
+                (work.edges, :edge, :UKL, :flux_evaluator),
+                (work.bnodes, :bnode, :UK, :bstor_evaluator),
+                (work.bedges, :bedge, :UKL, :bflux_evaluator),
+            )
+            for i in eachindex(collection), j in 1:(i - 1)
+                @test getproperty(collection[i], geometry) !== getproperty(collection[j], geometry)
+                @test getproperty(collection[i], buffer) !== getproperty(collection[j], buffer)
+                first_eval = getproperty(collection[i], evaluator)
+                second_eval = getproperty(collection[j], evaluator)
+                @test first_eval.fwrap !== second_eval.fwrap
+                @test first_eval.config !== second_eval.config
+            end
+        end
+
+        # Compare independently with finite differences, including derivatives
+        # crossing chunk boundaries and old-storage parameter contributions.
+        h = 1.0e-6
+        finite_jac = similar(actual.matrix)
+        values = VoronoiFVM.dofs(u)
+        for j in eachindex(values)
+            saved = values[j]
+            values[j] = saved + h
+            plus = f01_assemble!(state, u, uold).residual
+            values[j] = saved - h
+            minus = f01_assemble!(state, u, uold).residual
+            values[j] = saved
+            finite_jac[:, j] .= (plus - minus) / (2 * h)
+        end
+        @test actual.matrix ≈ finite_jac rtol = 1.0e-8 atol = 1.0e-7
+        finite_params = similar(actual.dudp)
+        for j in eachindex(state.params)
+            saved = state.params[j]
+            state.params[j] = saved + h
+            plus = f01_assemble!(state, u, uold).residual
+            state.params[j] = saved - h
+            minus = f01_assemble!(state, u, uold).residual
+            state.params[j] = saved
+            finite_params[:, j] .= (plus - minus) / (2 * h)
+        end
+        @test actual.dudp ≈ finite_params rtol = 1.0e-8 atol = 1.0e-7
+
+        # Value changes reuse preparations, but must refresh both input tails
+        # and geometry and clear outputs no longer written by a callback.
+        state.params .= [4.0, 5.0]
+        state.data[] = 2.0
+        u[1, 1] = 1.25
+        f01_check_fresh(state, u, uold; t = 2.0, embed = 3.0)
+        @test state.assembly_workspaces === work
+        invalidate_state!(state)
+        @test VoronoiFVM.assembly_workspaces!(state) === work
+
+        # Legacy boundary scaling must not survive after legacy BCs are removed.
+        boundary_robin!(sys; species = 1, region = 1, factor = 0.5, value = 1.0)
+        f01_check_fresh(state, u, uold)
+        sys.boundary_factors .= 0
+        sys.boundary_values .= 0
+        for bwork in work.bnodes
+            bwork.bnode.dirichlet_value .= 7.0
+        end
+        f01_check_fresh(state, u, uold)
+        @test all(w -> all(iszero, w.bnode.dirichlet_value), work.bnodes)
+        @test all(w -> w.bnode.Dirichlet == VoronoiFVM.Dirichlet(eltype(w.bnode.dirichlet_value)), work.bnodes)
+        @test state.assembly_workspaces === work
+
+        # Clone preparations lazily and privately, even when matrix patterns
+        # are shared. Concurrent independent states use different data.
+        clone = similar(state)
+        @test isnothing(clone.assembly_workspaces)
+        clonework = VoronoiFVM.assembly_workspaces!(clone)
+        @test clonework.nodes[1].UK !== work.nodes[1].UK
+        @test clonework.nodes[1].node !== work.nodes[1].node
+        @test clonework.nodes[1].src_evaluator.fwrap !== source_wrapper
+        @test clonework.nodes[1].rea_evaluator.fwrap !== reaction_wrapper
+        @test clonework.edges[1].flux_evaluator.config !== work.edges[1].flux_evaluator.config
+        @test clonework.bnodes[1].brea_evaluator.y !== work.bnodes[1].brea_evaluator.y
+        states = [VoronoiFVM.SystemState(sys; data = Ref(d), params = copy(state.params)) for d in (3.0, 7.0)]
+        private_workspaces = [VoronoiFVM.assembly_workspaces!(s) for s in states]
+        for data_values in ((3.0, 7.0), (4.0, 9.0))
+            for (s, d) in zip(states, data_values)
+                s.data = Ref(d)
+            end
+            tasks = [Threads.@spawn f01_assemble!(s, u, uold) for s in states]
+            results = fetch.(tasks)
+            for (s, result, private) in zip(states, results, private_workspaces)
+                fresh = f01_check_fresh(s, u, uold)
+                @test result.residual ≈ fresh.residual
+                @test result.matrix ≈ fresh.matrix
+                @test result.dudp ≈ fresh.dudp
+                @test s.assembly_workspaces === private
+            end
+        end
+
+        # Replacement data and explicit assembly data must reach every callback
+        # without replacing workspaces or their AD preparations.
+        before = f01_assemble!(state, u, uold)
+        state.data = Ref(4.0)
+        replaced = f01_check_fresh(state, u, uold)
+        @test !(before.residual ≈ replaced.residual)
+        @test state.assembly_workspaces === work
+        @test src_evaluator.fwrap === source_wrapper
+        @test rea_evaluator.fwrap === reaction_wrapper
+        @test source_wrapper.data === state.data
+        @test reaction_wrapper.data === state.data
+        @test rea_evaluator.config === reaction_config
+        explicit_data = Ref(6.0)
+        explicit = f01_check_fresh(state, u, uold; data = explicit_data)
+        @test !(explicit.residual ≈ replaced.residual)
+        @test state.data[] == 4.0
+        @test source_wrapper.data === explicit_data
+        @test reaction_wrapper.data === explicit_data
+        @test state.assembly_workspaces === work
+        f01_check_fresh(state, u, uold)
+        @test state.assembly_workspaces === work
+        @test source_wrapper.data === state.data
+        @test reaction_wrapper.data === state.data
+    end
+
+    # Immutable data replaced through solve! must also refresh existing wrappers.
+    sys = VoronoiFVM.System(
+        [0.0, 1.0]; species = [1], data = 1.0,
+        reaction = (f, u, node, data) -> (f[1] = u[1] - data)
+    )
+    state = VoronoiFVM.SystemState(sys)
+    @test all(≈(1.0), solve!(state; inival = 0.0, verbose = ""))
+    work = state.assembly_workspaces
+    (; fwrap, config) = first(work.nodes).rea_evaluator
+    @test fieldtype(typeof(fwrap), :data) === Float64
+    @test fwrap.data === 1.0
+    @test all(≈(2.0), solve!(state; data = 2.0, inival = 0.0, verbose = ""))
+    @test state.assembly_workspaces === work
+    @test first(work.nodes).rea_evaluator.fwrap === fwrap
+    @test first(work.nodes).rea_evaluator.config === config
+    @test fwrap.data === 2.0
+
+    # Absent callbacks have neither AD configurations nor dense zero Jacobians.
+    # Warmed preparation lookup must be substantially cheaper than rebuilding.
+    sys = VoronoiFVM.System([0.0, 1.0]; species = [1, 64], unknown_storage = :sparse)
+    state = VoronoiFVM.SystemState(sys)
+    work = VoronoiFVM.assembly_workspaces!(state)
+    @test work.nodes[1].oldstor_evaluator isa VoronoiFVM.ResEvaluator
+    @test isnothing(work.nodes[1].rea_evaluator.config)
+    @test isnothing(work.edges[1].flux_evaluator.config)
+    @test VoronoiFVM.jac(work.nodes[1].rea_evaluator) isa VoronoiFVM.Zeros
+    @test all(iszero, VoronoiFVM.res(work.nodes[1].rea_evaluator))
+    @test all(iszero, VoronoiFVM.jac(work.nodes[1].rea_evaluator))
+    VoronoiFVM.AssemblyWorkspaces(sys, Float64, state.data)
+    cached_bytes = minimum([@allocated VoronoiFVM.assembly_workspaces!(state) for _ in 1:3])
+    fresh_bytes = minimum([@allocated VoronoiFVM.AssemblyWorkspaces(sys, Float64, state.data) for _ in 1:3])
+    @test 10 * cached_bytes < fresh_bytes
+    return nothing
+end
+
 function runtests()
     @testset "C01: edge-reaction Jacobian" begin
         test_c01()
@@ -908,6 +1219,9 @@ function runtests()
     end
     @testset "Generic operator callback reset" begin
         test_generic_operator_reset()
+    end
+    @testset "F01: state-private assembly preparations" begin
+        test_f01()
     end
     return true
 end

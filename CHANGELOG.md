@@ -5,9 +5,19 @@
 ### Added
 - 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
 - 2026-12-18: Marked completed groups in the suggested fixing order.
+- 2026-12-20: Added reproducible pre-/post-F01 assembly benchmarks.
 
 ### Changed
 - 2026-12-19: Moved assembly hashing to `state_hash` and renamed cache invalidation to `invalidate_state!`.
+- 2026-12-19: Removed solved checklist entries and expanded the performance backlog with implementation outlines.
+- 2026-12-19: Reused state-private assembly workspaces and bounded local AD chunks, skipping AD setup for absent callbacks (F01).
+- 2026-12-19: Added documented workspace types with explicit evaluator field names.
+- 2026-12-20: Made workspace factories constructors, retaining original assembly names with property destructuring.
+- 2026-12-20: Simplified workspace reuse under fixed callbacks and system structure, refreshing replacement data without rebuilding AD preparations.
+- 2026-12-20: Moved workspace initialization to `vfvm_state.jl` as `assembly_workspaces!`.
+- 2026-12-20: Used explicit workspace collection access in assembly.
+- 2026-12-20: Replaced evaluator data refs with typed mutable callable wrappers.
+- 2026-12-20: Refreshed F01 old/new benchmarks with mutable wrappers and matching dependencies.
 
 ### Fixed
 - 2026-12-20: Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.

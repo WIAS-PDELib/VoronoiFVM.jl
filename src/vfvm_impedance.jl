@@ -72,7 +72,8 @@ function ImpedanceSystem(system::AbstractSystem{Tv, Tc, Ti}, U0::AbstractMatrix;
     eval_and_assemble(
         system, U0, U0, residual,
         state.matrix, state.generic_matrix, state.dudp,
-        0.0, 1.0e30, 0.0, system.physics.data, params
+        0.0, 1.0e30, 0.0, system.physics.data, params;
+        workspaces = assembly_workspaces!(state),
     )
 
     impedance_system = ImpedanceSystem{Tv}()

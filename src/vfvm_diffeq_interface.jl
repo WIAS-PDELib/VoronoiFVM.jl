@@ -22,7 +22,8 @@ function _eval_res_jac!(state, u, t, system)
         eval_and_assemble(
             system, ur, ur, state.residual,
             state.matrix, state.generic_matrix,
-            state.dudp, value(t), Inf, 0.0, state.data, state.params
+            state.dudp, value(t), Inf, 0.0, state.data, state.params;
+            workspaces = assembly_workspaces!(state),
         )
         state.uhash = uhash
         state.history.nd += 1

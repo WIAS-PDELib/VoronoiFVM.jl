@@ -166,6 +166,7 @@ include("vfvm_geometryitems.jl")
 include("vfvm_assemblydata.jl")
 include("vfvm_system.jl")
 include("vfvm_state.jl")
+include("vfvm_assemblyworkspaces.jl")
 export invalidate_state!
 export unknowns
 export num_species

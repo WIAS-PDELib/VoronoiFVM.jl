@@ -109,7 +109,8 @@ function testfunction(factory::TestFunctionFactory{Tv}, bc0, bc1) where {Tv}
     eval_and_assemble(
         factory.state.system, u, u, f,
         factory.state.matrix, factory.state.generic_matrix, factory.state.dudp,
-        Inf, Inf, 0.0, nothing, zeros(0)
+        Inf, Inf, 0.0, nothing, zeros(0);
+        workspaces = assembly_workspaces!(factory.state, nothing),
     )
 
     _initialize!(u, factory.state.system, nothing)

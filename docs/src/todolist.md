@@ -1,153 +1,281 @@
-# Code-review follow-up checklist
+# Performance and code-review follow-up checklist
 
-Reviewed: 2026-12-10, commit `1fd837232`.
+Reviewed: 2026-12-10, commit `1fd837232`; backlog updated: 2026-12-19.
 
-Scope: package sources, both extensions, and relevant tests. No implementation
-changes were made. `QUARRY`, `quarry/`, and the untracked `papers/` were excluded.
-This is a review backlog, not a claim that every supported configuration was tested.
+Scope: package sources, both extensions, and relevant tests. `QUARRY`, `quarry/`,
+and the untracked `papers/` were excluded. Completed issues have been removed;
+their fixes remain recorded in `CHANGELOG.md` and the regression tests.
+The focus below is performance planning, not implementation or a claim that every
+supported configuration was tested. Line references in the remaining correctness
+items refer to the original review.
 
 Evidence labels:
 - **Reproduced:** observed in small Julia examples.
 - **Inspection:** follows from the source; needs a dedicated regression test.
+- **Measured:** observed in the historical microbenchmarks below.
 - **Profile:** a potential optimization; measure before changing behavior.
 
 Priorities: **P1** = wrong results, ignored functionality, or serious robustness
 risks; **P2** = narrower correctness/API/maintenance issues. Performance items have
 their own section and are not all equally urgent.
 
-## P1 — Numerical correctness and robustness
+## Performance bottlenecks and intended changes
 
-- [x] **C01 — Correct the edge-reaction Jacobian signs.** **Solved.**
-  `src/vfvm_assembly.jl:191–213`: the residual adds the edge reaction with the
-  same sign at both endpoints, but two Jacobian blocks have negative signs.
-  On one unit-length edge, `f[1] = u[1,1] + 2u[1,2]` gives the assembled matrix
-  `[1 -2; -1 2]`, whereas finite differences give `[1 2; 1 2]`.
-  Correct the blocks and test nonsymmetric endpoint/species couplings under both
-  assembly strategies.
-  Fixed 2026-12-10; regression test: `test/test200_fixes.jl`, `test_c01`.
+Keep numerical behavior, callback indexing, and return-value ownership unchanged.
+Measure setup and warmed repeated calls separately; validate residuals, Jacobians,
+parameter derivatives, and solutions before comparing timings. Resolve relevant
+open correctness contracts below rather than baking their defects into fast paths.
 
-- [x] **C02 — Preserve the parameter tail when copying old boundary unknowns.**
-  **Solved.** `src/vfvm_assembly.jl:388–395`: `UKOld .= UOld[:, bnode.index]`
-  copies into the entire unknown-plus-parameter buffer, unlike the bulk path.
-  Two species plus one parameter throw `DimensionMismatch`; one species silently
-  broadcasts its old value over the parameter. With `bstorage = p*u`, `U=UOld=1`,
-  `p=2`, and `tstep=1`, the storage residual is `[1 1]` instead of zero.
-  Copy only `UKOld[1:nspecies]` and test both layouts.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c02`.
+- [ ] **F01 — Cache local geometry/work buffers and AD preparations per state
+  and partition.** **Measured / profile.**
+  Implementation, documented workspace types, and benchmarks are in place.
+  The Julia 1.14.0-rc1 full run after compatibility-key removal passed
+  all 3,436 checks. The mutable-callback-wrapper follow-up passes 2,513
+  regressions and the core documentation build, with lower warmed allocations
+  in all six probes.
+  `src/vfvm_assembly.jl` (`assemble_nodes`, `assemble_edges`, boundary variants);
+  `src/vfvm_physics.jl` (`ResJacEvaluator`): before F01, every assembly recreated
+  buffers, evaluators, local Jacobians, and ForwardDiff configurations, even for
+  absent callbacks. Full-width chunks scaled with all species slots and parameters.
+  The historical sparse-ID probe below was approximately 103× slower with
+  `[1,64]` than `[1,2]`, despite identical active DOF counts.
 
-- [x] **C03 — Make parameter derivatives agree with the assembled residual.**
-  **Solved.** `src/vfvm_assembly.jl:108–111,280–287,413–415`:
-  storage derivatives include `∂S(U,p)/∂p` but omit
-  `-∂S(UOld,p)/∂p`. For bulk storage `S=p*u` on one unit edge, `U=3`,
-  `UOld=2`, and `tstep=1`, each endpoint derivative is `1.5` rather than `0.5`.
-  Separately, the second-endpoint outflow parameter contribution uses `+=`,
-  while that endpoint's residual uses a minus sign. Add finite-difference checks
-  of `state.dudp` for bulk/boundary storage and both outflow orientations.
-  Fixed 2026-12-11; regression tests: `test/test200_fixes.jl`,
-  `test_c03_storage` and `test_c03_outflow`.
+  Intended changes:
+  - Add state-owned, per-partition workspaces for geometry, local inputs/results,
+    and callback-specific AD preparations; avoid preparing absent callbacks.
+  - Initialize workspaces once per state; refresh time, embedding, parameters,
+    and data on reuse without compatibility keys. Keep callbacks and system
+    structure fixed; give `similar(state)` its own mutable workspaces.
+  - Benchmark bounded AD chunks first; then investigate compact local derivative
+    seeds while preserving public species IDs and callback-array indexing.
 
-- [x] **C04 — Clip the first step of every target interval.** **Solved.**
-  `src/vfvm_solver.jl:399–417,531–558`: clipping occurs only after an accepted
-  step, not before entering a new interval. With `times=[0,0.05]`, default
-  `Δt=0.1`, and a permissive update bound, the returned times are `[0,0.1]`.
-  Enforce the interval endpoint and maximum step before every attempt, including
-  fixed-step and embedding cases; test short and nonuniform intervals.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c04`.
+- [ ] **F02 — Avoid rectangular broadcasts for sparse solution arrays.**
+  **Measured / inspection.**
+  `src/vfvm_assembly.jl`, `src/vfvm_solver.jl`, `src/vfvm_sparsesolution.jl`:
+  generic broadcasts traverse species × nodes and repeatedly search sparse
+  columns, including inactive entries. Resetting the same 2,002 active DOFs
+  becomes approximately 113× slower when the highest species ID rises from
+  `2` to `256`.
 
-- [x] **C05 — Store and sample the accepted time, not the preceding time.**
-  **Solved.** `src/vfvm_solver.jl:408,565–569`: `λ0` is the start of the
-  last attempted step, but is used to label the final solution and invoke
-  `sample`. For reaction `r=u`, `inival=1`, two steps of `0.1`, and
-  `store_all=false`, the solution at `0.2` is stored at `0.1`; `sample` also
-  receives `0.1`. Test solution/time pairing and callback times with either
-  `store_all` setting.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c05`.
+  Intended changes:
+  - Route internal resets, copies, and active-value arithmetic through `dofs`
+    instead of rectangular indexing; require compatible layouts for direct copies.
+  - Retain inactive-entry `NaN` reads and ignored writes at the public interface;
+    benchmark fixed active DOF counts with increasingly sparse species IDs.
 
-- [x] **C06 — Never return a rejected iterate as accepted partial output.**
-  **Solved.** `src/vfvm_solver.jl:429–503,560–569`: after a rejected or
-  failed final attempt, `solution` can contain an unaccepted iterate.
-  `store_all=false` still appends it, and `sample` is still called.
-  For `r=u`, `inival=1`, `times=[0,0.1]`, `Δt=Δt_min=0.1`,
-  `Δu_opt=0.001`, and `handle_exceptions=true`, output has duplicate times
-  `[0,0]` and states `1` and `0.90909`, despite accepting no step.
-  Return the last accepted state/time and define sampling behavior on failure.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c06`.
-  Sampling is restricted to completed target intervals.
+- [ ] **F03 — Add a residual-only assembly path, especially for explicit SciML
+  solvers.** **Inspection / profile.**
+  `src/vfvm_diffeq_interface.jl` (`eval_rhs!`, `_eval_res_jac!`);
+  `src/vfvm_assembly.jl`: every uncached RHS call computes and assembles the full
+  Jacobian, even when the ODE algorithm never requests it.
 
-- [x] **C07 — Evaluate impedance storage at the steady state with the correct
-  geometry.** **Solved.** `src/vfvm_impedance.jl:112–114,126–147`:
-  bulk storage is differentiated using an uninitialized `UK`, never filled from
-  `U0`. For `S=(u-3)^2`, `U0=3`, the correct storage Jacobian is zero; a small
-  run produced diagonal entries `-3`. The boundary evaluator is also constructed
-  with `node`, not `bnode`: a callback requiring a boundary node fails, and
-  boundary-region-dependent storage sees the wrong geometry.
-  Initialize both evaluators' inputs from `U0`, include parameter values where
-  required, and test nonlinear and region-dependent storage.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c07`.
+  Intended changes:
+  - Share assembly traversal between residual-only and residual/Jacobian modes;
+    use value evaluators and skip AD, matrix updates, and unrequested parameter
+    derivatives in the residual-only mode, including generic operators.
+  - Track residual and Jacobian validity separately under the existing
+    `state_hash`/`invalidate_state!` contract; an RHS-only call must not mark the
+    Jacobian valid. Keep prototype construction on the full assembly path.
+  - Compare RHS-only, RHS-then-Jacobian, and explicit/implicit solve workloads;
+    measure full-vector hashing separately without weakening invalidation.
 
-- [x] **C08 — Do not transpose the impedance storage contribution.**
-  **Solved.** `src/vfvm_impedance.jl:236–244`: CSC column `i`, row
-  `rowval[k]` is inserted at `(i,j)` instead of `(j,i)`.
-  For storage Jacobian `[1 2; 3 4]`, the imaginary block becomes its transpose
-  times the node volume. Test the assembled matrix and harmonic solution with
-  nonsymmetric cross-species storage, including repeated frequencies.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c08`.
+- [ ] **F04 — Skip time-independent/redundant storage work.** **Inspection / profile.**
+  `src/vfvm_assembly.jl` (`assemble_nodes`, `assemble_bnodes`): stationary
+  assembly evaluates current storage, its Jacobian, and old storage, only to
+  multiply by zero. Transient Newton iterations reevaluate unchanged old storage.
 
-- [x] **C09 — Check the linear solver's return code.** **Solved.**
-  `src/vfvm_linsolve.jl:55–61`: any nonthrowing result is copied into the Newton
-  update, even if the solver reports failure. A three-node linear problem with
-  `KrylovJL_GMRES`, `maxiters_linear=1`, and a tight tolerance returned a
-  non-solution as successful while LinearSolve reported `ReturnCode.MaxIters`.
-  Check success before accepting `sol.u`; test nonconvergence and ensure that
-  `is_linear=true` cannot bypass the failure.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c09`.
-  Unspecified (`Default`) statuses remain compatible with direct solvers.
-  The mixture example uses fully coupled direct preconditioning for BiCGStab
-  and a larger linear iteration budget instead of accepting failed iterations.
+  Intended changes:
+  - Bypass bulk/boundary storage evaluation and differentiation when
+    `tstepinv == 0`; leave SciML mass-matrix and impedance storage assembly intact.
+  - Cache old-state storage values and required parameter derivatives across
+    Newton iterations at the same callback context; refresh for changed old
+    solutions, time, embedding, parameters, or data, including retries.
+  - Test stationary storage-domain failures and transient retry equivalence;
+    do not assume storage is independent of time or user data.
 
-- [x] **C10 — Pass SciML callbacks as a keyword.** **Solved.**
-  `src/vfvm_diffeq_interface.jl:186–193`: the fifth positional argument of
-  `SciMLBase.ODEProblem` is `problem_type`, not `callback`.
-  Passing a `DiscreteCallback` produces a problem with that callback as
-  `problem_type`, and no `callback` entry in `prob.kwargs`.
-  Use the supported keyword constructor and test that a callback actually fires.
-  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c10`.
+- [ ] **F05 — Remove full-solution temporaries from each nonlinear/time step.**
+  **Inspection / profile.**
+  `src/vfvm_solver.jl` (`solve_step!`, solve entry points);
+  `src/vfvm_solvercontrol.jl` (`delta`): `damp * dofs(update)` allocates before
+  subtraction, and default `delta` materializes `u-v`. Solve calls allocate a
+  fresh output despite a preallocated `state.solution`.
 
-- [x] **C11 — Honor state-specific data in SciML assembly and the mass matrix.**
-  **Solved.** `src/vfvm_diffeq_interface.jl:22,76–84`:
-  both paths use `system.physics.data`, ignoring `state.data`.
-  With system data `1`, state data `3`, and `r=data*u`, the RHS at `u=1`
-  remains `[-0.5,-0.5]` rather than `[-1.5,-1.5]` on a unit edge.
-  The analogous storage callback also produces the wrong mass matrix.
-  Test independent states with different data on the same system.
-  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c11`.
+  Intended changes:
+  - Fuse damped updates over DOFs and compute the default difference norm without
+    constructing a solution-sized difference; preserve custom `delta` callbacks.
+  - Reuse state-owned output/scratch arrays where ownership permits; keep returned
+    solutions, stored snapshots, and caller inputs independent where promised.
+  - Measure allocations per Newton iteration, accepted/rejected step, and repeated
+    `solve!(state)`; test aliasing and callback behavior, not just numerical values.
 
-- [x] **C12 — Invalidate the SciML assembly cache when inputs other than `u,t`
-  change.** **Solved.**
-  `src/vfvm_diffeq_interface.jl:13–25,123–127,190`:
-  `hash((u,value(t)))` excludes parameters, mutable data, boundary conditions,
-  and grid/physics revisions. Changing a reaction parameter from `1` to `3`
-  at unchanged `u,t` leaves the RHS unchanged.
-  Built-in solves/evaluations can also overwrite the state's work arrays without
-  clearing `uhash`, and preparation does not force invalidation.
-  Introduce an explicit invalidation/versioning contract and test parameter
-  callbacks, repeated problems, and mixed use of a state.
-  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c12`.
-  Parameters, boundary arrays, data replacement, physics replacement, and grid
-  rebuilds are tracked. Use `invalidate_state!` for in-place user-data or
-  captured-value changes; rebuild SciML problems after mass/sparsity changes.
+- [ ] **F06 — Benchmark edgewise assembly as the preferred large-grid path.**
+  **Inspection / profile.**
+  `src/vfvm_system.jl` (assembly strategy), `src/vfvm_assembly.jl`:
+  default cellwise assembly repeats node/flux callback and AD evaluations for
+  neighboring cells, especially in 3D and for complex physics.
 
-- [x] **C13 — Stop silently ignoring documented physics keywords.**
-  **Solved.** `src/vfvm_system.jl:209–214,320–340`;
-  `src/vfvm_physics.jl:230–245`: `System` documents `generic_operator` and
-  `generic_operator_sparsity`, but `Physics` accepts only `generic` and
-  `generic_sparsity`; its catch-all kwargs discard the documented names.
-  `System(...; generic_operator=...)` therefore has no generic operator.
-  Add compatible aliases and diagnostics for unknown keywords; test misspelled
-  callbacks and solve/control options as well.
-  Fixed 2026-12-18; regression test: `test/test200_fixes.jl`, `test_c13`.
-  Canonical and legacy generic-operator names work; conflicting aliases error,
-  while unknown physics/solve keywords warn for compatibility.
+  Intended changes:
+  - Compare cellwise/edgewise setup, memory, callback counts, repeated assembly,
+    and total solve time on 1D–3D, multi-region, and partitioned problems.
+  - Verify equivalent residuals/Jacobians and region-dependent callbacks before
+    recommending edgewise assembly; change defaults only if compatibility and
+    representative end-to-end gains justify it.
+
+- [ ] **F07 — Reduce generic-operator and measurement differentiation overhead.**
+  **Inspection / profile.**
+  `src/vfvm_assembly.jl` (`_eval_and_assemble_generic_operator`) allocates a global
+  result vector and merges the generic Jacobian through scalar sparse updates.
+  `src/vfvm_impedance.jl` (`measurement_derivative`) sizes a scalar measurement
+  output like the entire input vector and leaves unwritten outputs uninitialized.
+
+  Intended changes:
+  - Reuse zeroed generic-result buffers and cache a mapping into the assembled
+    CSC values once the sparsity pattern is stable; rebuild it on pattern changes.
+  - Use a correctly sized/initialized scalar measurement output, checking return
+    shape compatibility; reuse differentiation preparation for repeated evaluations.
+  - Benchmark scalar-gradient versus sparse-Jacobian approaches and verify
+    derivatives against finite differences; keep mutable AD work state-private.
+
+- [ ] **F08 — Measure threading, locking, and allocation-diagnostic overhead.**
+  **Inspection / profile.**
+  `src/vfvm_assembly.jl`, `src/vfvm_geometryitems.jl`, `src/vfvm_state.jl`:
+  each color launches threaded loops, and each new geometry object acquires the
+  grid-access lock. Allocation counters run even when warnings are disabled and
+  exclude evaluator construction outside the measured loops.
+  `similar(state)` also replaces a multithreaded matrix with a serial extendable
+  matrix; clones and shared generic-operator preparations need a concurrency audit.
+
+  Intended changes:
+  - Measure whole-call allocations, lock/setup cost, and serial/threaded crossover
+    points; make allocation diagnostics opt-in if their measured cost warrants it.
+  - Reuse per-partition geometry from F01 and investigate serial fallback for
+    small workloads; preserve coloring and separate edgewise node/edge loops.
+  - Preserve partition-capable matrices in cloned states and isolate mutable
+    preparations; test concurrent pattern growth and independent state solves.
+
+- [ ] **F09 — Reuse impedance/test-function linear-solver setup.**
+  **Inspection / profile.**
+  `src/vfvm_impedance.jl` (`solve!`) performs a fresh sparse LU for every frequency
+  despite a largely fixed sparsity pattern. `src/vfvm_testfunctions.jl`
+  constructs a new linear problem for each test function despite storing a state.
+
+  Intended changes:
+  - Cache storage-to-system CSC index mappings and update frequency-dependent
+    values directly; reuse symbolic factorization where the backend supports it,
+    while refreshing numerical factors for every changed matrix.
+  - Reuse test-function linear caches and factorizations when only the RHS
+    changes; rebuild on operator, pattern, or solver-setting changes (see C18).
+  - Benchmark frequency sweeps and multiple test functions, retaining
+    nonsymmetric storage coverage and failed-solve checks.
+
+- [ ] **F10 — Reduce repeated postprocessing sweeps and small-array allocations.**
+  **Inspection / profile.**
+  `src/vfvm_postprocess.jl`, `src/vfvm_testfunctions.jl`,
+  `ext/VoronoiFVMExtendableFEMBaseExt.jl`, `src/vfvm_quantities.jl`:
+  flux reconstruction creates temporaries per edge/species; transient
+  test-function fluxes perform five grid sweeps; FEM traversal uses allocating
+  vector expressions. Quantity `views` copies `U[ispec,:]` before taking a view.
+
+  Intended changes:
+  - Accumulate fluxes and FEM segment contributions in reusable buffers with
+    in-place loops/broadcasts; reuse interpolation scratch arrays.
+  - Fuse compatible test-function passes while preserving individual integral
+    APIs and time/parameter context; resolve C23–C24 before comparing results.
+  - Take quantity views directly from the parent array where supported, preserving
+    sparse/dense aliasing contracts; benchmark whole postprocessing workloads.
+
+### Suggested performance work order
+
+1. Establish reproducible benchmarks: dense/sparse unknowns, sparse species IDs,
+   parameters, cheap/expensive callbacks, and serial/partitioned 1D–3D grids.
+   Record environment, first-call setup, warmed time/allocations, and solve time.
+2. Remove avoidable vector passes/temporaries (F02, F05); cache workspaces before
+   tuning AD chunk sizes or local species handling (F01).
+3. Separate residual/Jacobian work and eliminate redundant storage work (F03–F04),
+   preserving the state-cache invalidation contract.
+4. Use measurements to choose assembly/threading policies (F06, F08); then target
+   generic operators, impedance, and postprocessing where workloads justify it
+   (F07, F09–F10).
+
+### Historical baseline measurements — 2026-12-10
+
+Julia `1.14.0-beta2`, 20 Julia threads; these probes used unpartitioned grids,
+so assembly itself was serial. They have not been rerun for this backlog update.
+Each number is the minimum of three measurements after two warm-up assemblies;
+these are indicative microbenchmarks, not stable performance thresholds.
+Assembly used an equidistant unit-interval grid, `assembly=:edgewise`, default
+storage, `inival=1`, and `f[i]=u[i,1]-u[i,2]` for every species slot.
+The measured call was `evaluate_residual_and_jacobian!(state,u)`.
+
+| Nodes | Unknown storage | Enabled species | Active DOFs | Allocated bytes | Assembly time |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 101 | dense | `[1,2]` | 202 | 9,632 | 0.124 ms |
+| 1,001 | dense | `[1,2]` | 2,002 | 9,632 | 0.979 ms |
+| 101 | sparse | `[1,2]` | 202 | 9,632 | 0.134 ms |
+| 101 | sparse | `[1,64]` | 202 | 1,734,568 | 13.875 ms |
+
+Separate sparse-array reset probe: 1,001 nodes, exactly two enabled species,
+`u .= 0.0`, minimum of three batches of 50 resets, divided by 50:
+
+| Enabled species | Active DOFs | Time per reset |
+| --- | ---: | ---: |
+| `[1,2]` | 2,002 | 3.72 µs |
+| `[1,64]` | 2,002 | 116.11 µs |
+| `[1,256]` | 2,002 | 420.77 µs |
+
+### F01 old/new comparison — 2026-12-20
+
+Old: commit `ac38d0312`, before F01. New: the current F01 worktree with one-time
+state-private workspace setup and mutable callable wrappers.
+Both were rerun with Julia `1.14.0-rc1`, byte-identical `Manifest-v1.14.toml` files,
+and an Intel Core i7-13700H.
+ForwardDiff is `1.5.1`, DiffResults `1.1.0`,
+ExtendableSparse `2.5.1`, DifferentiationInterface `0.7.22`, and LinearSolve `5.21.3`.
+Runs were sequential, with no concurrent validation jobs. Both used optimization
+level 2 and CPU target `raptorlake`.
+
+Workload: unit-interval grids, `assembly=:edgewise`, default storage, `inival=1`,
+and `f[i]=u[i,1]-u[i,2]` for every species slot. The REPLs have 20 threads, but
+these unpartitioned assemblies are serial. Each sample calls
+`evaluate_residual_and_jacobian!` and performs a full assembly, not numerical-cache
+reuse. Both versions are checked against the analytical diffusion matrix.
+Times and allocated bytes are the minima of 30 samples after warm-up; these are
+microbenchmarks, not end-to-end solve timings or performance guarantees.
+
+| Nodes | Unknown storage | Species | Old time (ms) | New time (ms) | Speedup | Old bytes | New bytes |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 101 | dense | `[1,2]` | 0.1218 | 0.0328 | 3.71× | 9,728 | 864 |
+| 101 | sparse | `[1,2]` | 0.1311 | 0.0396 | 3.31× | 9,728 | 864 |
+| 101 | sparse | `[1,64]` | 13.6155 | 2.8651 | 4.75× | 1,734,664 | 11,504 |
+| 1,001 | dense | `[1,2]` | 0.9915 | 0.2951 | 3.36× | 9,728 | 864 |
+| 1,001 | sparse | `[1,2]` | 1.0833 | 0.3582 | 3.02× | 9,728 | 864 |
+| 1,001 | sparse | `[1,64]` | 133.5743 | 28.4371 | 4.70× | 1,734,664 | 97,952 |
+
+First assembly on a fresh state, with compilation already warmed: local
+preparations and sparse-pattern growth are included; system/state construction
+and JIT compilation are excluded. Again, minima of 30 samples:
+
+| Nodes | Unknown storage | Species | Old time (ms) | New time (ms) | Old bytes | New bytes |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 101 | dense | `[1,2]` | 0.1295 | 0.0589 | 77,104 | 77,120 |
+| 101 | sparse | `[1,2]` | 0.1390 | 0.0654 | 77,104 | 77,120 |
+| 101 | sparse | `[1,64]` | 13.6473 | 2.4523 | 1,802,040 | 236,864 |
+| 1,001 | dense | `[1,2]` | 1.0637 | 0.3813 | 438,032 | 438,048 |
+| 1,001 | sparse | `[1,2]` | 1.1440 | 0.4462 | 438,032 | 438,048 |
+| 1,001 | sparse | `[1,64]` | 133.0494 | 24.4817 | 2,162,968 | 684,240 |
+
+The warmed speedup is 3.02–4.75×, with allocated bytes down 91.1–99.3%.
+Sparse species gaps remain expensive, and the wide-species case still allocates
+in proportion to grid size; these results do not establish allocation-free assembly.
+For `[1,2]`, first-assembly allocations are 16 bytes higher than before F01;
+the large allocation reductions concern warmed repeated assembly.
+Reproduce with `test/benchmark_f01.jl`, using the same script and dependency
+manifest in separate old/new Julia sessions. The active manifest's SHA-256 is
+`f6f7184387ea9c07302b34f34bb0d95fd1cb58e695d45b65b15f372530f48c72`.
+
+## Remaining correctness and API work
+
+### P1 — Numerical correctness and robustness
 
 - [ ] **C14 — Repair system completion/mutation safety.**
   **Reproduced / inspection.** `src/vfvm_system.jl:396–409,460–481,523–545,565–630`:
@@ -160,7 +288,7 @@ their own section and are not all equally urgent.
   there currently leaks the outer global lock. Recheck completion after acquiring
   the lock and publish `is_complete` before releasing it.
 
-## P2 — API consistency, edge cases, and maintainability
+### P2 — API consistency, edge cases, and maintainability
 
 - [ ] **C15 — Dispatch on the state's actual matrix representation.**
   **Reproduced / inspection.** `src/vfvm_solver.jl:45–51,270`;
@@ -172,20 +300,6 @@ their own section and are not all equally urgent.
   throws `MethodError`. Test every advertised matrix format through solve,
   evaluation, and SciML entry points; either support or explicitly reject
   incompatible generic/nonlocal operators.
-
-- [x] **C16 — Make initialization use the right time/parameters and store the
-  initialized state.** **Solved.**
-  `src/vfvm_solver.jl:252–255,347–357`: the evaluation helper does not forward
-  `t`, `embed`, or `params` to Dirichlet initialization.
-  A boundary value equal to time is initialized to zero even with `t=2`.
-  Transient construction saves the initial snapshot before applying Dirichlet
-  conditions, and `oldsolution` remains the earlier copy.
-  In transient mode the first time is also passed as the embedding parameter.
-  Define handling of inconsistent initial data and test nonzero initial times,
-  time/parameter-dependent boundaries, and stored initial snapshots.
-  Fixed 2026-12-11; regression test: `test/test200_fixes.jl`, `test_c16`.
-  Initial Dirichlet/inactive values are initialized on a copy before storing
-  the initial snapshot and old-time state; caller-owned initial data are unchanged.
 
 - [ ] **C17 — Clarify and honor mutation semantics of solver callbacks.**
   **Reproduced / inspection.** `src/vfvm_solver.jl:39,363–367,418–432,525–529`:
@@ -302,8 +416,8 @@ their own section and are not all equally urgent.
   reject zero factorization intervals, invalid step bounds/growth/reduction
   factors, and unordered/empty target sequences. A reduction factor of `1`
   can retry a persistently failing step forever.
-  Invalid initial arrays currently only emit `@error`, and unknown solve kwargs
-  are ignored. Preserve original exceptions/backtraces on rethrow and always
+  Invalid initial arrays currently only emit `@error`.
+  Preserve original exceptions/backtraces on rethrow and always
   propagate interrupts rather than wrapping them as `ErrorException`.
 
 - [ ] **C30 — Bound the FEM segment traversal and restore grid state on errors.**
@@ -326,149 +440,3 @@ their own section and are not all equally urgent.
   `storage=u^2` currently produces a zero mass matrix by differentiation at zero.
   Consider rejecting unsupported nonlinear storage rather than silently
   representing a different equation.
-
-## Performance bottlenecks and profiling tasks
-
-- [ ] **F01 — Cache local geometry/work buffers and AD preparations per state
-  and partition.** **Measured / profile.**
-  `src/vfvm_assembly.jl:48–65,131–140,315–328,432–439`;
-  `src/vfvm_physics.jl:468–486`: every assembly recreates buffers, evaluators,
-  local Jacobians, and ForwardDiff configurations, even for absent callbacks.
-  Full-width chunks scale with all species slots and parameters, not just locally
-  active species. The sparse-ID probe below is approximately 103× slower with
-  `[1,64]` than `[1,2]`, despite identical active DOF counts.
-  Benchmark cached preparations, bounded chunk sizes, and local active-species
-  compression. Keep caches private to each concurrently used state/partition.
-
-- [ ] **F02 — Avoid rectangular broadcasts for sparse solution arrays.**
-  **Measured / inspection.**
-  `src/vfvm_assembly.jl:522–527`; `src/vfvm_solver.jl:39,529`;
-  `src/vfvm_sparsesolution.jl:120–128,177–203`:
-  generic broadcasts traverse species × nodes and repeatedly search sparse
-  columns, including inactive entries. Resetting the same 2,002 active DOFs
-  becomes approximately 113× slower when the highest species ID rises from
-  `2` to `256`. Use the DOF/nonzero vectors for operations whose semantics only
-  concern active values; preserve the inactive-entry sentinel behavior.
-
-- [ ] **F03 — Add a residual-only assembly path, especially for explicit SciML
-  solvers.** **Inspection / profile.**
-  `src/vfvm_diffeq_interface.jl:13–43`; `src/vfvm_assembly.jl:62–85,138–151`:
-  every uncached RHS call computes and assembles the full Jacobian, even when the
-  ODE algorithm never requests it. Separate residual validity from Jacobian
-  validity, and test numerical equality before comparing explicit/implicit
-  workloads. Account for the extra full-vector hashing pass as well.
-
-- [ ] **F04 — Skip time-independent/redundant storage work.** **Inspection / profile.**
-  `src/vfvm_assembly.jl:64–85,388–417`: stationary assembly still evaluates
-  current storage, its Jacobian, and old storage, only to multiply by zero.
-  Transient Newton iterations repeatedly evaluate unchanged old-time storage.
-  Skip unnecessary stationary work and investigate caching old storage per
-  attempted step, with invalidation for changing time, parameters, and data.
-  This also avoids irrelevant storage-domain failures during stationary solves.
-
-- [ ] **F05 — Remove full-solution temporaries from each nonlinear/time step.**
-  **Inspection / profile.**
-  `src/vfvm_solver.jl:130,347–348,656`;
-  `src/vfvm_solvercontrol.jl:289`:
-  `damp * dofs(update)` allocates before subtraction, and default `delta`
-  materializes `u-v`. Solve calls allocate a fresh output despite a preallocated
-  `state.solution`. Benchmark fused DOF updates, direct difference norms, and
-  reusable output/scratch arrays while preserving return-value ownership.
-
-- [ ] **F06 — Benchmark edgewise assembly as the preferred large-grid path.**
-  **Inspection / profile.** `src/vfvm_system.jl:177–185,233`:
-  default cellwise assembly repeats node/flux callback and AD evaluations for
-  neighboring cells; this is especially expensive in 3D and for complex physics.
-  Compare strategies on equivalent multi-region/partitioned problems before
-  changing defaults; report setup cost separately from repeated assembly.
-
-- [ ] **F07 — Reduce generic-operator and measurement differentiation overhead.**
-  **Inspection / profile.** `src/vfvm_assembly.jl:654–675` allocates a new
-  global result vector and merges the generic Jacobian through scalar sparse
-  updates every evaluation.
-  `src/vfvm_impedance.jl:264–277` sizes a nominally scalar measurement output
-  like the entire input vector and leaves unwritten outputs uninitialized.
-  Use correctly sized/initialized outputs, reusable buffers, and cached
-  differentiation preparation; benchmark gradient-oriented approaches for large
-  scalar measurements.
-
-- [ ] **F08 — Measure threading, locking, and allocation-diagnostic overhead.**
-  **Inspection / profile.**
-  `src/vfvm_assembly.jl:534–603`; `src/vfvm_geometryitems.jl:194–215,379–402,556–592`:
-  each color launches threaded loops, and each new geometry object acquires the
-  grid-access lock. Allocation counters run even when warnings are disabled and
-  exclude evaluator construction outside the measured loops.
-  Measure whole-call allocations and serial/threaded crossover points; consider
-  an opt-in diagnostic mode and preinitialized per-partition geometry.
-  Audit `similar(state)` on partitioned systems too:
-  `src/vfvm_state.jl:192–197` replaces a multithreaded matrix with a serial
-  extendable matrix. Test concurrent pattern growth and generic-operator
-  preparations shared between states before assuming clones are thread-safe.
-
-- [ ] **F09 — Reuse impedance/test-function linear-solver setup.**
-  **Inspection / profile.** `src/vfvm_impedance.jl:225–248` performs a fresh
-  sparse LU for every frequency despite a largely fixed sparsity pattern.
-  `src/vfvm_testfunctions.jl:109–124` constructs a new linear problem for each
-  test function despite storing a reusable state.
-  Benchmark symbolic-factorization/cache reuse and direct CSC value updates.
-  Address C07–C09 before comparing optimized numerical results.
-
-- [ ] **F10 — Reduce repeated postprocessing sweeps and small-array allocations.**
-  **Inspection / profile.**
-  `src/vfvm_postprocess.jl:248–264,347–348,397–398`;
-  `src/vfvm_testfunctions.jl:222–227`;
-  `ext/VoronoiFVMExtendableFEMBaseExt.jl:270–304`:
-  flux reconstruction creates vector-expression temporaries per edge/species;
-  test-function transient fluxes perform five separate grid sweeps;
-  FEM traversal uses allocating `result += summand` and
-  `bpint = bp1 + t*(bp2-bp1)`.
-  Profile representative postprocessing workloads, fuse compatible passes, and
-  update existing buffers in place. Quantity `views` also slices
-  `U[ispec,:]` before taking a view (`src/vfvm_quantities.jl:224,244,256`),
-  copying an entire species row; verify aliasing semantics before fixing it.
-
-## Validation and benchmark notes
-
-- Julia `1.14.0-beta2`, 20 Julia threads; the measurements below used
-  unpartitioned grids, so assembly itself was serial.
-- Existing `test/test060_state.jl`, `test/test090_transientsol.jl`, and
-  `test/test110_diffeq.jl`: **97 assertions passed** through Kaimon.
-  The complete package/example/notebook suite was not run.
-- Small targeted probes reproduced the issues marked above; these probes were
-  not added to the package tests because this task only creates a fixing backlog.
-- Important existing coverage gap: `test/test110_diffeq.jl:27–41` constructs
-  expected mass-matrix entries `d` but never asserts that `mass_matrix(state)`
-  matches them. Extend this test rather than relying solely on Jacobian sign
-  consistency.
-
-### Small warmed allocation/timing probes
-
-Each number is the minimum of three measurements after two warm-up assemblies;
-these are indicative microbenchmarks, not stable performance thresholds.
-Assembly used an equidistant unit-interval grid, `assembly=:edgewise`, default
-storage, `inival=1`, and `f[i]=u[i,1]-u[i,2]` for every species slot.
-The measured call was `evaluate_residual_and_jacobian!(state,u)`.
-
-| Nodes | Unknown storage | Enabled species | Active DOFs | Allocated bytes | Assembly time |
-| ---: | --- | --- | ---: | ---: | ---: |
-| 101 | dense | `[1,2]` | 202 | 9,632 | 0.124 ms |
-| 1,001 | dense | `[1,2]` | 2,002 | 9,632 | 0.979 ms |
-| 101 | sparse | `[1,2]` | 202 | 9,632 | 0.134 ms |
-| 101 | sparse | `[1,64]` | 202 | 1,734,568 | 13.875 ms |
-
-Separate sparse-array reset probe: 1,001 nodes, exactly two enabled species,
-`u .= 0.0`, minimum of three batches of 50 resets, divided by 50:
-
-| Enabled species | Active DOFs | Time per reset |
-| --- | ---: | ---: |
-| `[1,2]` | 2,002 | 3.72 µs |
-| `[1,64]` | 2,002 | 116.11 µs |
-| `[1,256]` | 2,002 | 420.77 µs |
-
-## Suggested fixing order
-
-1. **Solved.** Numerical assembly, storage, and failed-solve acceptance: C01–C03, C07–C09.
-2. **Solved.** Transient output/step correctness: C04–C06, C16.
-3. **Solved.** SciML callbacks/data/cache behavior and silent keyword loss: C10–C13.
-4. System lifecycle and remaining API regressions; add tests with each fix.
-5. Establish reproducible benchmarks, then prioritize F01–F06 from real workloads.

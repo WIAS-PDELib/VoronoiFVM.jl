@@ -9,6 +9,7 @@ these are not exported and therefore should not be used outside of the package
 ```@docs 
 VoronoiFVM.hasoutflow
 VoronoiFVM.AbstractEvaluator
+VoronoiFVM.CallbackWrapper
 VoronoiFVM.ResEvaluator
 VoronoiFVM.ResEvaluator(physics::Any, data::Any, symb::Symbol,uproto::Vector{Tv},geom::Any,nspec::Int) where Tv
 VoronoiFVM.evaluate!(e::VoronoiFVM.ResEvaluator)
@@ -125,6 +126,12 @@ VoronoiFVM._solve_linear!
 VoronoiFVM._addnz
 VoronoiFVM._add
 VoronoiFVM.state_hash
+VoronoiFVM.NodeAssemblyWorkspace
+VoronoiFVM.BoundaryNodeAssemblyWorkspace
+VoronoiFVM.EdgeAssemblyWorkspace
+VoronoiFVM.BoundaryEdgeAssemblyWorkspace
+VoronoiFVM.AssemblyWorkspaces
+VoronoiFVM.assembly_workspaces!
 ```
 
 ## Interface methods for `VoronoiFVMDiffEq.jl`
