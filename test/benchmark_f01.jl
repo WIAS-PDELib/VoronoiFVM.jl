@@ -104,11 +104,7 @@ function chunks(; nspec = 64, samples = 20)
     edge = V.Edge(sys)
     UKL = ones(2 * nspec)
     evaluator = V.ResJacEvaluator(sys.physics, nothing, :flux, UKL, edge, nspec)
-    return [
-        (;
-                width, measure_local!(evaluator, UKL, V.ForwardDiff.JacobianConfig(evaluator.fwrap, evaluator.y, UKL, V.ForwardDiff.Chunk(UKL, width)); samples)...,
-            ) for width in unique([length(UKL), 4, 8, 12, 16])
-    ]
+    return [(; width, measure_local!(evaluator, UKL, V.ForwardDiff.JacobianConfig(evaluator.fwrap, evaluator.y, UKL, V.ForwardDiff.Chunk(UKL, width)); samples)...) for width in unique([length(UKL), 4, 8, 12, 16]) ]
 end
 
 end
