@@ -1,45 +1,36 @@
 # Changes
-## Unreleased
+## v3.6.1 2026-12-22
+Implemented with the help of ChatGPT 6.1 Sol and DeepSeek-4.1-Flash-WIAS.
+
 - Improved source docstrings throughout the package
 
 ### Added
-- 2026-12-10: Added code-review and performance checklist in `docs/src/todolist.md`.
-- 2026-12-18: Marked completed groups in the suggested fixing order.
-- 2026-12-20: Added reproducible pre-/post-F01 assembly benchmarks.
-- 2026-12-21: Added sparse-array regressions.
-- 2026-12-21: Added stored-DOF `fill!` for sparse solution arrays.
+- Code-review and performance checklist in `docs/src/todolist.md`.
+- Stored-DOF `fill!` for sparse solution arrays.
 
 ### Changed
-- 2026-12-19: Moved assembly hashing to `state_hash` and renamed cache invalidation to `invalidate_state!`.
-- 2026-12-19: Removed solved checklist entries and expanded the performance backlog with implementation outlines.
-- 2026-12-19: Reused state-private assembly workspaces and bounded local AD chunks, skipping AD setup for absent callbacks (F01).
-- 2026-12-19: Added documented workspace types with explicit evaluator field names.
-- 2026-12-20: Made workspace factories constructors, retaining original assembly names with property destructuring.
-- 2026-12-20: Simplified workspace reuse under fixed callbacks and system structure, refreshing replacement data without rebuilding AD preparations.
-- 2026-12-20: Moved workspace initialization to `vfvm_state.jl` as `assembly_workspaces!`.
-- 2026-12-20: Used explicit workspace collection access in assembly.
-- 2026-12-20: Replaced evaluator data refs with typed mutable callable wrappers.
-- 2026-12-20: Refreshed F01 old/new benchmarks with mutable wrappers and matching dependencies.
-- 2026-12-21: Used stored DOFs for assembly resets, compatible solution copies, and transient interpolation (F02).
-- 2026-12-21: Limited Cxxx/Fxxx regression testsets to at most 20 checks each.
+- Moved assembly hashing to `state_hash` and renamed cache invalidation to `invalidate_state!`.
+- Reusable state-private assembly workspaces and bounded local AD chunks, skipping AD setup for absent callbacks (F01).
+- Added documented workspace types with explicit evaluator field names.
+- Made workspace factories constructors, retaining original assembly names with property destructuring.
 
 ### Fixed
-- 2026-12-20: Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.
-- 2026-12-10: Corrected edge-reaction Jacobian signs (C01).
-- 2026-12-11: Preserved parameters in old boundary-storage values (C02).
-- 2026-12-11: Corrected storage and outflow parameter derivatives (C03).
-- 2026-12-11: Clipped time/embedding steps to target intervals and maximum sizes (C04).
-- 2026-12-11: Corrected stored and sampled evolution timestamps (C05).
-- 2026-12-11: Kept failed evolution trials out of partial output and sampling (C06).
-- 2026-12-11: Corrected initialization context and initial transient snapshots (C16).
-- 2026-12-11: Corrected impedance storage state, geometry, and parameters (C07).
-- 2026-12-11: Preserved nonsymmetric impedance storage contributions (C08).
-- 2026-12-11: Rejected unsuccessful linear solves before accepting Newton updates (C09).
-- 2026-12-18: Forwarded SciML callbacks through the supported keyword interface (C10).
-- 2026-12-18: Honored state-specific data in SciML residuals, Jacobians, and mass matrices (C11).
-- 2026-12-18: Tracked SciML cache inputs and added explicit invalidation for mutable data (C12).
-- 2026-12-18: Honored generic-operator keyword aliases and diagnosed unknown physics/solve options (C13).
-- 2026-12-18: Gave the API-update notebook's Jacobi-preconditioned solve enough linear iterations.
+- Reset generic-operator outputs inside Jacobian callbacks to prevent stale AD derivatives.
+- Corrected edge-reaction Jacobian signs (C01).
+- Preserved parameters in old boundary-storage values (C02).
+- Corrected storage and outflow parameter derivatives (C03).
+- Clipped time/embedding steps to target intervals and maximum sizes (C04).
+- Corrected stored and sampled evolution timestamps (C05).
+- Kept failed evolution trials out of partial output and sampling (C06).
+- Corrected initialization context and initial transient snapshots (C16).
+- Corrected impedance storage state, geometry, and parameters (C07).
+- Preserved nonsymmetric impedance storage contributions (C08).
+- Rejected unsuccessful linear solves before accepting Newton updates (C09).
+- Forwarded SciML callbacks through the supported keyword interface (C10).
+- Honored state-specific data in SciML residuals, Jacobians, and mass matrices (C11).
+- Tracked SciML cache inputs and added explicit invalidation for mutable data (C12).
+- Honored generic-operator keyword aliases and diagnosed unknown physics/solve options (C13).
+- Gave the API-update notebook's Jacobi-preconditioned solve enough linear iterations.
 
 ## v3.6.0 2026-10-28
    - Depend on ExtendableGrids v1.19 which fixed a bug consisting in the fact that
