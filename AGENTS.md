@@ -10,8 +10,9 @@
 # Project description
 
 ## Aim
-VoronoiFVM.jl is  finite volume solver for coupled PDE systems. It should be well maintained, and improved
-in a non-breaking way. Besides features to be added on demand, documentation needs to improve, and examples need to be made more coherent.
+VoronoiFVM.jl is a finite volume solver for coupled PDE systems. It should be well maintained, and improved
+in a non-breaking way, unless explicitly required. Besides features to be added on demand, documentation needs to improve, 
+and examples need to be made more coherent. 
 
 # Julia rules
 
@@ -30,6 +31,6 @@ in a non-breaking way. Besides features to be added on demand, documentation nee
   `search_methods`/`type_info`, `pkg_add` for dependencies.
 - If no session is connected: ask the maintainer to choose between `start_session(project_path=<project root>` 
   and a KaimonGate supported session in the Julia REPL of the the maintainer 
-- Rely on Revise.jl  in the Julia sessions - use `includet` or `using` to load code.
+- Rely on Revise.jl in the Julia sessions - use `includet` or `using` to load code.
 - The examples in `examples/` are standalone modules, they can be run e.g. by `using Examplexxx; Examplexxx.main()`
   verify correctness on small sizes first, full-size runs are for benchmarking.
