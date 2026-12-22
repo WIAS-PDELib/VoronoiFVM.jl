@@ -486,12 +486,12 @@ function eval_and_assemble(
 
     # Reset matrix + rhs
     zero!(matrix)
-    F .= 0.0
+    fill!(dofs(F), 0.0)
     nparams::Int = num_parameters
     @assert length(params) == nparams
 
     for iparam in 1:nparams
-        dudp[iparam] .= 0.0
+        fill!(dofs(dudp[iparam]), 0.0)
     end
     # Inverse of timestep
     # According to Julia documentation, 1/Inf=0 which

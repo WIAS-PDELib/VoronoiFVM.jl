@@ -14,6 +14,7 @@ The work arrays in `state` are mutated. `solution` is the output array and
 the old time-level solution; the initial contents of `solution` are therefore
 overwritten. On return, `solution` contains the accepted iterate and its
 `history` field holds the resulting [`NewtonSolverHistory`](@ref).
+The solution and work arrays are assumed to have the same DOF layout.
 
 `time` is the physical time, `tstep` the implicit-Euler step (`Inf` for
 stationary assembly), `embedparam` the embedding parameter, `params` the
@@ -36,7 +37,7 @@ function solve_step!(
     tasm = 0.0
     tlinsolve = 0.0
     t = @elapsed begin
-        solution .= oldsol
+        copyto!(dofs(solution), dofs(oldsol))
         residual = state.residual
         update = state.update
         _initialize!(solution, state.system, state.data; time, λ = embedparam, params)
@@ -360,7 +361,7 @@ function solve_transient!(
         # Transient mode only installs and stores the initial state. The
         # first step is handled by the common evolution loop below.
         _initialize!(solution, state.system, state.data; time = Float64(lambdas[1]), λ = 0.0, params)
-        oldsolution .= solution
+        copyto!(dofs(oldsolution), dofs(solution))
         tsol = TransientSolution(Float64(lambdas[1]), copy(solution); in_memory = control.in_memory)
     else
         # Embedding mode first performs and records a stationary solve at
@@ -388,7 +389,7 @@ function solve_transient!(
             Δu = control.delta(state.system, solution, oldsolution, lambdas[1], 0)
             push!(allhistory.updates, Δu)
         end
-        oldsolution .= solution
+        copyto!(dofs(oldsolution), dofs(solution))
 
         tsol = TransientSolution(Float64(lambdas[1]), copy(solution); in_memory = control.in_memory)
     end
@@ -535,7 +536,7 @@ function solve_transient!(
                     append!(tsol, λ, copy(solution))
                 end
                 control.post(solution, oldsolution, λ, Δλ)
-                oldsolution .= solution
+                copyto!(dofs(oldsolution), dofs(solution))
 
                 # Adjust last timesteps, so there will be no accidental
                 # very small timestep
@@ -569,7 +570,7 @@ function solve_transient!(
             else
                 # Discard the failed trial and retain the last accepted state/time.
                 λ = λ0
-                solution .= oldsolution
+                copyto!(dofs(solution), dofs(oldsolution))
                 break # break out of inner loop over timestep
             end # if solved
         end # while λ<λ_end

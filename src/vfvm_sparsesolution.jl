@@ -73,6 +73,18 @@ dofs(a::SparseSolutionArray) = a.u.nzval
 dofs(a::SparseMatrixCSC) = a.nzval
 
 Base.size(a::SparseSolutionArray) = size(a.u)
+
+"""
+    fill!(a::SparseSolutionArray, value)
+
+Fill stored degrees of freedom with `value` and return `a`. Inactive entries
+still read as `NaN`; the sparsity pattern and solver history are unchanged.
+"""
+function Base.fill!(a::SparseSolutionArray, value)
+    fill!(dofs(a), value)
+    return a
+end
+
 ##################################################################
 """
 $(SIGNATURES)

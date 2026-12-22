@@ -1,6 +1,6 @@
 # Performance and code-review follow-up checklist
 
-Reviewed: 2026-12-10, commit `1fd837232`; backlog updated: 2026-12-19.
+Reviewed: 2026-12-10, commit `1fd837232`; backlog updated: 2026-12-21.
 
 Scope: package sources, both extensions, and relevant tests. `QUARRY`, `quarry/`,
 and the untracked `papers/` were excluded. Completed issues have been removed;
@@ -49,7 +49,7 @@ open correctness contracts below rather than baking their defects into fast path
   - Benchmark bounded AD chunks first; then investigate compact local derivative
     seeds while preserving public species IDs and callback-array indexing.
 
-- [ ] **F02 — Avoid rectangular broadcasts for sparse solution arrays.**
+- [x] **F02 — Avoid rectangular broadcasts for sparse solution arrays.**
   **Measured / inspection.**
   `src/vfvm_assembly.jl`, `src/vfvm_solver.jl`, `src/vfvm_sparsesolution.jl`:
   generic broadcasts traverse species × nodes and repeatedly search sparse
@@ -57,11 +57,18 @@ open correctness contracts below rather than baking their defects into fast path
   becomes approximately 113× slower when the highest species ID rises from
   `2` to `256`.
 
-  Intended changes:
-  - Route internal resets, copies, and active-value arithmetic through `dofs`
-    instead of rectangular indexing; require compatible layouts for direct copies.
-  - Retain inactive-entry `NaN` reads and ignored writes at the public interface;
-    benchmark fixed active DOF counts with increasingly sparse species IDs.
+  Implemented:
+  - Reset residuals and parameter derivatives through `dofs`; copy DOF vectors
+    directly for Newton, accepted-step, and rollback solution copies.
+  - Call `fill!(dofs(...), value)` directly at reset sites. Internal copies and
+    transient interpolation assume the same DOF layout, without checks or extra dispatch.
+    Public array copies and broadcasts retain coordinate-based semantics.
+  - Provide `fill!` for sparse solution arrays, filling stored DOFs only and
+    preserving the array's sparsity pattern and history.
+  - Fuse transient interpolation over DOFs for dense/sparse snapshots.
+  - Preserve inactive-entry `NaN` reads, ignored writes, histories, and solution
+    ownership. Add array, assembly, parameter-derivative, and solve regressions;
+    performance measurements are recorded below.
 
 - [ ] **F03 — Add a residual-only assembly path, especially for explicit SciML
   solvers.** **Inspection / profile.**
@@ -272,6 +279,109 @@ the large allocation reductions concern warmed repeated assembly.
 Reproduce with `test/benchmark_f01.jl`, using the same script and dependency
 manifest in separate old/new Julia sessions. The active manifest's SHA-256 is
 `f6f7184387ea9c07302b34f34bb0d95fd1cb58e695d45b65b15f372530f48c72`.
+
+### F02 array operations old/new comparison — 2026-12-21
+
+Old: commit `47c06fb52`, after F01. New: the current F02 worktree.
+Both used Julia `1.14.0-rc1` and the same dependency manifest as the F01
+comparison above, on an Intel Core i7-13700H with optimization level 2 and
+CPU target `native`. The REPLs have 20 threads; these array operations are serial.
+Both benchmark REPLs were pinned to logical CPU 4 (a performance core), then
+their original affinities were restored. Runs were sequential, without concurrent
+test/benchmark jobs. An unchanged rectangular reset was measured in both versions
+as a control; unpinned/cold-CPU measurements were discarded.
+Values and interpolation ownership were verified before reporting results.
+The one-off F02 benchmark code was removed after measurement.
+Each table entry is the minimum of 30 batches of 50 warmed
+calls, divided by 50; compilation and system/array construction are excluded.
+A 200 ms operation warm-up precedes each array/solve measurement, in addition to
+compilation warm-up. Assembly measurements use a CPU-intensive warm-up first.
+A non-inlined call barrier prevents repeated fills/copies from collapsing into
+one write. The old source used rectangular resets/copies; F02 uses direct DOF operations.
+The internal same-layout invariant needs no setup, checks, or extra dispatch.
+
+All cases have 1,001 nodes and 2,002 stored DOFs. Shared-layout copies reuse
+the system's CSC index arrays; separate-layout copies have independent but equal
+index arrays. Neither case traverses these index arrays in F02.
+
+| Storage | Species | Old array fill (µs) | New DOF fill (µs) | Old shared copy (µs) | New shared copy (µs) | Old separate copy (µs) | New separate copy (µs) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dense | `[1,2]` | 2.021 | 0.071 | 1.737 | 0.129 | 1.737 | 0.116 |
+| sparse | `[1,2]` | 3.760 | 0.083 | 9.855 | 0.097 | 9.121 | 0.091 |
+| sparse | `[1,64]` | 123.000 | 0.078 | 222.088 | 0.103 | 223.534 | 0.102 |
+| sparse | `[1,256]` | 427.882 | 0.071 | 832.687 | 0.103 | 832.930 | 0.099 |
+
+Fills and sparse copies allocate zero bytes in both versions. Old dense copies
+allocate zero bytes; new dense DOF copies allocate 32 bytes on this Julia build.
+The old array-fill timings refer to the pre-F02 generic method. Current
+`fill!(u, value)` forwards to `fill!(dofs(u), value)` for sparse solution arrays;
+public `u .= 0` retains ordinary rectangular broadcast semantics.
+
+Interpolation is measured separately at `t=0.25` between constant states 2 and 3:
+
+| Storage | Species | Old time (µs) | New time (µs) | Old bytes | New bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| dense | `[1,2]` | 4.165 | 0.982 | 64,608 | 16,248 |
+| sparse | `[1,2]` | 21.654 | 2.205 | 113,504 | 28,376 |
+| sparse | `[1,64]` | 21.986 | 2.251 | 137,504 | 28,376 |
+| sparse | `[1,256]` | 22.066 | 2.307 | 137,504 | 28,376 |
+
+These are array microbenchmarks, not assembly or end-to-end solver speedups.
+The unchanged wide-species reset controls agree within 0.5%; short controls vary
+by up to about 10%, so small timing differences should not be overinterpreted.
+Local callback/AD work still scales with public species slots (F01's remaining
+compact-seeding investigation); F05's damped-update and norm temporaries are
+unchanged.
+
+### F02 assembly and whole-solve comparison — 2026-12-21
+
+The same old/new sessions, affinity, dependencies, and 30-sample protocol were
+used for whole assembly and solves. Assembly reuses `test/benchmark_f01.jl` and
+its analytical diffusion-matrix checks; first-call preparation and sparse-pattern
+growth are measured separately from warmed assembly, excluding state construction.
+
+| Nodes | Storage | Species | Old warm (ms) | New warm (ms) | Old first (ms) | New first (ms) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 101 | dense | `[1,2]` | 0.0361 | 0.0345 | 0.0597 | 0.0596 |
+| 101 | sparse | `[1,2]` | 0.0403 | 0.0416 | 0.0636 | 0.0656 |
+| 101 | sparse | `[1,64]` | 2.8282 | 2.8536 | 2.4461 | 2.4194 |
+| 1,001 | dense | `[1,2]` | 0.2991 | 0.3008 | 0.3834 | 0.3822 |
+| 1,001 | sparse | `[1,2]` | 0.3553 | 0.3575 | 0.4391 | 0.4349 |
+| 1,001 | sparse | `[1,64]` | 28.9937 | 28.8648 | 24.6369 | 24.1960 |
+
+Assembly allocations are unchanged in every case: warmed ordinary cases allocate
+864 bytes; warmed wide-species cases allocate 11,504 and 97,952 bytes for 101 and
+1,001 nodes, respectively. Whole assembly is effectively unchanged despite the
+large isolated reset/copy gains.
+
+Whole-solve measurements used 1,001 nodes, two active species, edgewise linear
+diffusion with zero Dirichlet boundaries, and a discrete sine-mode initial value.
+Stationary solutions are checked against zero; five implicit-Euler steps of
+`Δt=0.01` are checked against the discrete eigenmode decay. Caller inputs are
+checked for mutation. Warmed measurements reuse a state; fresh measurements include
+state construction and its first solve, but exclude JIT compilation.
+
+| Storage | Species | Solve | Old warm (ms) | New warm (ms) | Old fresh (ms) | New fresh (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| dense | `[1,2]` | stationary | 0.833 | 0.836 | 1.188 | 1.179 |
+| dense | `[1,2]` | five steps | 4.266 | 4.249 | 4.638 | 4.594 |
+| sparse | `[1,2]` | stationary | 0.902 | 0.899 | 1.248 | 1.228 |
+| sparse | `[1,2]` | five steps | 4.728 | 4.616 | 5.078 | 4.961 |
+| sparse | `[1,64]` | stationary | 25.48–29.56 | 29.37–29.55 | 30.01–30.21 | 24.90–29.83 |
+| sparse | `[1,64]` | five steps | 127.02–129.29 | 124.29–147.51 | 128.33–151.05 | 123.90–125.37 |
+
+The wide-species solve case was repeated in three 30-sample blocks; the table
+reports the range of block minima. Some warmed repeats are slower after F02,
+and the variation exceeds the expected vector-housekeeping benefit. These probes
+do not establish a reliable whole-solver speedup. Warmed stationary solve bytes
+are unchanged for sparse storage; dense storage increases by 32 bytes. Transient
+allocation differences are at most a few hundred bytes, not a material reduction.
+The clear gain is removal of species-ID-dependent array-operation overhead, plus
+lower interpolation allocations, not faster local AD.
+
+Raw results and all repeat blocks are retained in
+`/tmp/opencode/f02-comparison-old.toml` and
+`/tmp/opencode/f02-comparison-new.toml`.
 
 ## Remaining correctness and API work
 

@@ -1,20 +1,22 @@
+# General rules
+- Keep maintaining a changelog following  [Keep a Changelog](https://keepachangelog.com/) with  ISO 8601 dates
+- Changelog entries should be short and concise
+- Ignore what is the QUARRY file and the quarry subdirectory unless told otherwise
+- Please prefix commits with your model name in square brackets. Always re-check model name before using it. User may switch models within one session
+- Please mention human interactions (e.g. reverting/correcting some of you proposals, additional prompts)which you encountered in commit messages and PR descriptions. But be terse on this
+- Sign PR descriptions by your model name
+- Never make symlinks
+
 # Project description
 
 ## Aim
 VoronoiFVM.jl is  finite volume solver for coupled PDE systems. It should be well maintained, and improved
 in a non-breaking way. Besides features to be added on demand, documentation needs to improve, and examples need to be made more coherent.
 
-# General rules
-- Keep maintaining a changelog following  [Keep a Changelog](https://keepachangelog.com/) with  ISO 8601 dates
-- Changelog entries should be short  and concise
-- Ignore what is the QUARRY file and the quarry subdirectory unless told otherwise
-- Please prefix commits with your model name in square brackets. Always re-check model name before using it. User may switch models within one session
-- Never make symlinks
-
 # Julia rules
 
 ## Julia code organization
-- Adhere to the DRY (don't repeat yourself) principle. If code patterns repeat, put them into functions and move  them to a common place (package src). 
+- Adhere to the DRY (don't repeat yourself) principle. If code patterns repeat, put them into functions and move  them to a common place in the package source directory. 
 
 ## Julia formatting
 - Use runic formatting. Runic is installed as julia app
