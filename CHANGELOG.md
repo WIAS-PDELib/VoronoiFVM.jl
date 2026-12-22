@@ -1,4 +1,9 @@
 # Changes
+## Unreleased
+### Changed
+- Explicitly configured code coverage processing for `src` and `ext`.
+- Added Codecov badge to the README.
+
 ## v3.6.1 2026-12-22
 Implemented with the help of ChatGPT 6.1 Sol and DeepSeek-4.1-Flash-WIAS.
 
