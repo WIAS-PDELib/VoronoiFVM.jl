@@ -1,5 +1,10 @@
 # Changes
-## Unreleased
+## v3.6.2 2026-12-23
+Implemented with the help of DeepSeek4.1-WIAS.
+
+### Added
+- Enabled precompilation and updated the precompile workload to the current callback signatures.
+
 ### Changed
 - Explicitly configured code coverage processing for `src` and `ext`.
 - Added Codecov badge to the README.

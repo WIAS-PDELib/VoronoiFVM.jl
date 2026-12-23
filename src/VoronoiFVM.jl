@@ -45,6 +45,7 @@ using JLD2: JLD2, jldopen
 using LinearAlgebra: LinearAlgebra, Diagonal, Tridiagonal, isdiag, ldiv!, norm
 using LinearSolve: LinearSolve, LinearProblem,
     SparspakFactorization, UMFPACKFactorization, init, reinit!
+using PrecompileTools: @compile_workload
 using Printf: Printf, @sprintf
 using Random: Random
 using RecursiveArrayTools: RecursiveArrayTools, AbstractDiffEqArray, DiffEqArray
@@ -240,6 +241,6 @@ export eval_rhs!, eval_jacobian!, mass_matrix, prepare_diffeq!
 
 include("gridvisualize.jl")
 export plothistory
-#include("precompile.jl")
+include("precompile.jl")
 
 end
