@@ -1,10 +1,8 @@
-## Attempt on https://discourse.julialang.org/t/22-seconds-to-3-and-now-more-lets-fix-all-of-the-differentialequations-jl-universe-compile-times/66313
-using PrecompileTools
 # Exercise the main System construction, assembly, and solve paths in one
 # and two space dimensions. Keeping the workload small limits
 # precompilation cost while still covering both assembly strategies and
 # unknown storage types.
-PrecompileTools.@compile_workload let
+@compile_workload let
     n = 5
     X = 0:(1.0 / n):1
     grids = (simplexgrid(X), simplexgrid(X, X))
