@@ -20,14 +20,14 @@
             unknown_storage in (:dense, :sparse),
             grid in grids
 
-        sys = VoronoiFVM.System(
+        sys = System(
             grid; species = 1, flux = flux!, reaction = reaction!, breaction = bc!,
             assembly, unknown_storage
         )
         solve(sys; verbose = "")
     end
 
-    sys = VoronoiFVM.System(
+    sys = System(
         grids[1]; species = 1, flux = flux!, reaction = reaction!, breaction = bc!,
         assembly = :cellwise, unknown_storage = :dense
     )
