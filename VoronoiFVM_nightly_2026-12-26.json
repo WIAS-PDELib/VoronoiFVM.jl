@@ -1,0 +1,12 @@
+{
+  "commithash": "8a5c7dd5bd34ef32751df86088524cc4205effbb",
+  "nightlyversion": "1.15.0-DEV.1482",
+  "failures": [
+    {
+      "suite": "DownstreamTester",
+      "casename": "nightly()",
+      "message": "XML file not found, check output of GitHub action",
+      "location": ".github/workflows/downstreamtester.yml"
+    }
+  ]
+}
